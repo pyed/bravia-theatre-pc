@@ -52,9 +52,10 @@ tests/BraviaTheatre.Tests/   xUnit v3 (VSTest mode); references both projects
 
 ## Commands
 
-Run from the repository root. `global.json` pins SDK 10.0.404 with `rollForward: latestPatch`,
+Run from the repository root. `global.json` pins SDK 10.0.405 with `rollForward: latestPatch`,
 so only a 10.0.4xx SDK satisfies it. Both workflows install the SDK from `global.json`, and
-Dependabot updates it (`dotnet-sdk`). The SDK decides the .NET runtime bundled into the
+Dependabot skips major SDK upgrades and tracks updates within .NET 10 (`dotnet-sdk`).
+The SDK decides the .NET runtime bundled into the
 self-contained release, so a stale pin ships a runtime without its security fixes (HANDOFF section
 12, P4-7); a new feature band means moving the pin by hand.
 

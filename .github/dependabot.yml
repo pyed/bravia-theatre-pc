@@ -16,6 +16,10 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # Review major SDK upgrades separately from routine .NET 10 updates.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
