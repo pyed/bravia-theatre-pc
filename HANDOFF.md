@@ -3,7 +3,7 @@
 Living record of work on this repository. Read it first; update it as you go (see
 [CLAUDE.md](CLAUDE.md#keep-handoffmd-current)). Times are the reporter's local time.
 
-Last updated: 2026-11-17
+Last updated: 2026-12-12
 
 ## Status
 
@@ -32,6 +32,7 @@ Last updated: 2026-11-17
 | Second full audit (source, release pipeline, repository) | Done 2026-11-14 on v2.3.4 by reading (section 12) |
 | Fixes for the second audit's findings | Squash-merged into `main` from branch `claude/gifted-hopper-4e650w` on 2026-11-17, released as v2.3.5; everything except P4-10, and two settings for the owner. CI run 71 on the final tree green: 573 of 573 tests on Windows (section 12, "Fixes") |
 | Self-contained download bundles .NET runtime 10.0.10 (P4-7) | Fixed in v2.3.5: SDK 10.0.404, runtime 10.0.15 |
+| Build dependencies (2026-12-12) | Merged #25 and #28. Kept .NET 10 in place of #27. The SDK pin is now 10.0.405 and Dependabot skips major SDK upgrades. The project still targets .NET 10. These changes have not been released. |
 | `feature/tv-follow` (turn the soundbar on with a Samsung TV) | Not wanted: the owner does not want TV-specific features in this project (2026-11-14). It was merged into the branch without being asked for, then reverted; do not merge it. Closing the branch is left to the owner |
 
 Released as **v2.3.2** on 2026-10-14: the framework-dependent download starts again (it never had
@@ -303,8 +304,8 @@ tests, CI with pinned action SHAs, gitleaks, Dependabot version updates, and a c
 
 - **Toolchain.** The reporter's PC had only the .NET 10.0.12 runtime. SDK 10.0.302 was installed
   system-wide with `winget install --id Microsoft.DotNet.SDK.10 --version 10.0.302 --exact`.
-  `global.json` now pins 10.0.404 (section 12, P4-7), so building there next time needs
-  `winget install --id Microsoft.DotNet.SDK.10 --version 10.0.404 --exact` (or any later 10.0.4xx).
+  `global.json` now pins 10.0.405, so building there next time needs
+  `winget install --id Microsoft.DotNet.SDK.10 --version 10.0.405 --exact` (or any later 10.0.4xx).
 - **Working from a Linux cloud container** (2026-11-14). The SDK download host is blocked there, but
   Ubuntu's archive has `dotnet-sdk-10.0` (10.0.1xx). With a copy of the tree that leaves out
   `global.json`, and `EnableWindowsTargeting=true` set in the environment (MSBuild reads it as a
@@ -925,7 +926,7 @@ that updated too: at the owner's request the Desktop Runtime went from 10.0.12 t
 morning (`winget upgrade Microsoft.DotNet.DesktopRuntime.10`, installer hash verified by winget),
 and the app was restarted at 08:17. Checked: its `coreclr.dll` and `wpfgfx_cor3.dll` load from the
 10.0.15 folders, it connected on port 55051, 41 MB private bytes, nothing logged since the start.
-The SDK there is still 10.0.302, so building locally needs 10.0.404 installed first.
+The SDK there was still 10.0.302 at deployment. See section 5 for the current build requirement.
 
 ### Looked at and found sound
 
