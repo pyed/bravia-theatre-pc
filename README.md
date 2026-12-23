@@ -15,12 +15,14 @@ Built with C# and .NET 10, the application communicates directly with the device
 ## Features
 
 - Live codec and channel display, with distinct badges for Dolby Atmos, Dolby Audio, Dolby TrueHD, DTS/DTS:X, IMAX Enhanced, LPCM/PCM, AAC, DSD, and Sony 360 Reality Audio.
-- A Windows 11 Fluent quick-controls flyout with native desktop Acrylic, system light/dark and accent colors, high-contrast support, and controls for volume, mute, input, a compact bass stepper, optional rear-speaker level, sound field, night mode, voice mode, and power.
-- Configurable global shortcuts, registered atomically so a conflicting shortcut cannot leave a partial hotkey setup.
+- A Windows 11 Fluent quick-controls flyout with native desktop Acrylic, system light/dark and accent colors, contrast-theme support, and controls for volume, mute, input, a compact bass stepper, optional rear-speaker level, sound field, night mode, voice mode, and power. The mouse wheel changes the volume anywhere in it; on the keyboard, the arrow keys and Page Up/Page Down change the volume, and `M`, `N`, `S`, and `V` toggle mute, night mode, sound field, and voice mode.
+- A tray icon that shows the current format, dims while the soundbar is off or away, and carries a mark while it is muted. The mouse wheel over it changes the volume, a middle click mutes, and its menu mutes and switches the soundbar on or off.
+- Configurable global shortcuts, registered atomically so a conflicting shortcut cannot leave a partial hotkey setup. A held volume shortcut keeps going.
+- A small on-screen display that answers shortcuts and tray-icon gestures, and can announce a new sound format when playback changes to one.
 - Embedded Sony OAuth sign-in with PKCE and callback-state verification, a manual browser fallback, explicit device selection when an account contains multiple compatible devices, and a temporary browser profile that is removed after sign-in closes.
 - Windows user-scoped credential protection using DPAPI, including silent renewal of expiring local credentials when Sony provides renewable authorization, and recovery when Sony re-registers the soundbar under a new cloud association.
 - Automatic local discovery using mDNS first, followed by a bounded subnet probe that fingerprints candidates before connecting. Once the soundbar has been found, the probe runs only on that network (other networks get mDNS only), each sweep continues where the last one stopped, and sweeping pauses after a full pass without an answer, for up to 30 minutes.
-- Connection-scoped workers, health polling, command coalescing, stale-command rejection, and clean reconnect/teardown behavior.
+- Connection-scoped workers, health polling, command coalescing, stale-command rejection, and clean reconnect/teardown behavior. After the PC wakes or its network changes, it reconnects as soon as the network is back.
 - Native Win32 tray integration with Explorer restart recovery, a supported Taskbar Settings shortcut and one-time visibility guidance, taskbar-aware multi-monitor placement, reduced-motion-aware slide animations, click-to-toggle behavior, and show-only single-instance activation.
 - Atomic settings storage, Windows startup integration, configurable logging, and optional static host/port override.
 
@@ -35,7 +37,7 @@ Default shortcuts are:
 | Toggle voice mode | `Ctrl + Alt + V` |
 | Toggle night mode | `Ctrl + Alt + N` |
 
-All shortcuts can be changed or disabled in Settings.
+All shortcuts can be changed or disabled in Settings: select one and press the new keys, or Backspace to clear it.
 
 ## Supported devices
 
@@ -97,7 +99,7 @@ The file is encrypted for the current Windows user with DPAPI. The refresh token
 
 Reconfiguring the soundbar's network in BRAVIA Connect can leave it registered under a different cloud association, after which Sony stops issuing local credentials for the stored one. Sony account authorization is still valid in that case, so the application does not ask you to sign in again. When it can prove the replacement is the same physical soundbar, it reassociates silently. Otherwise the flyout offers **Choose soundbar**, which lists the compatible devices currently linked to the account so the selection stays explicit. Until a replacement is installed the application stays offline rather than guessing, and it will not switch devices while the stored association is still listed, when no compatible device is linked, or when more than one could plausibly match.
 
-Use **Sony Account Setup** from the tray menu or **Sign in again** in Settings to select another account/device or replace local credentials. The existing engine is stopped before the replacement connection starts. WebView2 stores cookies and cached resources only for the active sign-in session; its temporary profile is removed after the dialog closes and recreated if another sign-in is needed.
+Use **Sony account setup** from the tray menu or **Sign in again** in Settings to select another account/device or replace local credentials. The existing engine is stopped before the replacement connection starts. WebView2 stores cookies and cached resources only for the active sign-in session; its temporary profile is removed after the dialog closes and recreated if another sign-in is needed.
 
 ## Configuration and diagnostics
 
@@ -105,7 +107,9 @@ Settings are stored atomically under `%LOCALAPPDATA%\BraviaTheatrePC\settings.js
 
 - Windows startup
 - A shortcut to Windows Taskbar settings for keeping the tray icon visible
+- Whether the mouse wheel over the tray icon changes the volume
 - Optional rear-speaker control using Sony's relative `-10` to `+10` range (`0` is neutral)
+- The on-screen display, and whether it announces a new sound format (off by default)
 - Global shortcuts
 - Automatic discovery or a static host/port override
 - Critical, Info, or Verbose logging
@@ -148,9 +152,10 @@ bravia-theatre-pc/
 │   │   ├── Protos/     Sony control-service definitions
 │   │   └── Wire/       bounded protobuf codecs and HMAC helpers
 │   └── BraviaTheatre.UI/
+│       ├── Controls/   slider, tiles, switches, and animation
 │       ├── Models/     application settings
 │       ├── Services/   credential store, tray, hotkeys, and startup
-│       └── Views/      flyout, settings, device selection, and sign-in
+│       └── Views/      flyout, tray menu, on-screen display, settings, device selection, and sign-in
 └── tests/
     └── BraviaTheatre.Tests/
 ```

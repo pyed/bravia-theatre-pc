@@ -3,7 +3,7 @@
 Living record of work on this repository. Read it first; update it as you go (see
 [CLAUDE.md](CLAUDE.md#keep-handoffmd-current)). Times are the reporter's local time.
 
-Last updated: 2026-12-12
+Last updated: 2026-12-23
 
 ## Status
 
@@ -14,7 +14,7 @@ Last updated: 2026-12-12
 | gRPC connection pool leaked on every reconnect | Fixed in v2.2.8 |
 | Volume slider stops following the soundbar after an interrupted drag | Fixed in v2.2.8 |
 | Soundbar connection drops every hour | Fixed in v2.2.8; verified on the reporter's soundbar (section 3) |
-| Build on the reporter's PC | The v2.3.5 framework-dependent release asset (checksum and attestation verified) since 2026-11-17 08:13 (section 12) |
+| Build on the reporter's PC | The working tree described in section 13, framework-dependent, since 2026-12-23 01:30. It still calls itself 2.3.5; the v2.3.5 release asset it replaced is kept as `BraviaTheatrePC.exe.2.3.5.bak` |
 | Framework-dependent download never starts | Fixed in v2.3.2 (section 8) |
 | Soundbar unreachable since 2026-10-14 afternoon | Soundbar-side; reachable again by 2026-10-25, cause unknown (section 9) |
 | Daily credential renewal on the open connection (P1-5) | Verified on the device: every renewal in the logs since 2026-10-27 completed in place (section 7) |
@@ -33,6 +33,7 @@ Last updated: 2026-12-12
 | Fixes for the second audit's findings | Squash-merged into `main` from branch `claude/gifted-hopper-4e650w` on 2026-11-17, released as v2.3.5; everything except P4-10, and two settings for the owner. CI run 71 on the final tree green: 573 of 573 tests on Windows (section 12, "Fixes") |
 | Self-contained download bundles .NET runtime 10.0.10 (P4-7) | Fixed in v2.3.5: SDK 10.0.404, runtime 10.0.15 |
 | Build dependencies (2026-12-12) | Merged #25 and #28. Kept .NET 10 in place of #27. The SDK pin is now 10.0.405 and Dependabot skips major SDK upgrades. The project still targets .NET 10. These changes have not been released. |
+| UI redesign and third audit | On `main` since 2026-12-23, for v2.4.0: 20 findings fixed (soundbar away for 80 to 94 s after a wake, stale volume echoes, tray icon, sliders, Settings, sign-in progress, contrast themes), new flyout, tray menu, Settings and on-screen display. 681 tests pass and both publishes build (section 13) |
 | `feature/tv-follow` (turn the soundbar on with a Samsung TV) | Not wanted: the owner does not want TV-specific features in this project (2026-11-14). It was merged into the branch without being asked for, then reverted; do not merge it. Closing the branch is left to the owner |
 
 Released as **v2.3.2** on 2026-10-14: the framework-dependent download starts again (it never had
@@ -940,3 +941,139 @@ hold together under the reconnect and renewal paths as read. Every native import
 System32. The workflows use least-privilege permissions, SHA-pinned actions and build attestation,
 and CI publishes the way the release does. No user secret is in the tree: the client id and API key
 in `SonyOAuth` are the Sony app's public identifiers and are allow-listed in `.gitleaks.toml`.
+
+## 13. UI redesign and third audit (2026-12-22, on v2.3.5)
+
+### Scope
+
+The owner asked for an audit with the UI first, for the bugs to be fixed, and for the app to feel
+better to open and use every day. Everything below is in the working tree on `main` (`7091f82`),
+**not committed, not released, not installed**: the reporter's PC still runs the v2.3.5 release.
+
+### Evidence from the reporter's logs (2026-12-13 to 12-22, level Critical)
+
+- After the PC woke, the soundbar stayed disconnected for 94 s on 12-13 (12:29:21 to 12:30:55) and
+  80 s on 12-19 (16:27:30 to 16:28:50). Both times the first retry, 5 s after the stream ended, hit
+  `SocketException(NetworkUnreachable)`; the credential renewal failed within 18 ms for the same
+  reason and started the one-minute renewal backoff; the handshakes at +15 s and +35 s used expired
+  keys and were rejected; the failed first attempt had also dropped the remembered address, so each
+  recovery included a discovery of about 5 s. On 12-22 the network was there at the first retry and
+  the recovery took 8 s.
+- 12-13 12:29:21: "Tray icon update failed (Win32 error 1460)", a timeout. It was never retried, so
+  the icon kept showing the old state until the next change.
+
+### Findings and fixes
+
+| ID | Finding | Fix | Verified |
+| --- | --- | --- | --- |
+| P2-22 | Disconnected for 80 to 94 s after a wake (above). | `BraviaEngine.CheckConnection` ends whatever wait is running. `NetworkChangeWatcher` calls it one second after the last network change and on resume (`WM_POWERBROADCAST`); opening the flyout calls it too, but only when disconnected. A renewal that never reached Sony (`ReachedSony`: no name resolution, no connection) retries after 10 s, doubling to 1 minute, and at once after a network change; failures that did reach Sony keep 1 to 15 minutes. The address is kept while the PC has no network. A connection that held for 30 s is retried after 1 s, others after 5 to 60 s. | `ConnectionRecoveryTests`, `NetworkChangeWatcherTests`. Not seen on a real wake yet. |
+| P2-23 | Every (re)connect published "connected" with zeros before the first snapshot: the flyout and the tray flashed "Standby, volume 0". | Nothing is published, and no command taken, before the first snapshot. | `NothingIsPublishedAndNoCommandTakenBeforeTheFirstSnapshot` |
+| P2-24 | The report of an earlier volume command moved the slider back and lost the wheel steps made since. | The engine remembers what it sent per field (`OwnWrites`) and ignores a report of a value it has since replaced, for at most 3 s (`SettleWindow`); a change made elsewhere still applies at once. `StepVolumeAsync` adds up steps made faster than the soundbar answers. | `OwnCommandReportTests` |
+| P2-25 | A notification that carries several changes was read only up to its first entry. | `NotifyParser.ParseNotifyEntries`. | `NotificationWithSeveralChangesYieldsAllOfThem` |
+| P2-26 | A tray icon update that Windows did not take was never retried (above). | Retried every few seconds with the newest text and icon, for a limited time. | `TrayIconTests` |
+| P2-27 | The tray icon was a blurry shrink of a 64-pixel image, its edges had a dark fringe (`Bitmap.GetHicon` stores premultiplied colours), and the idle and standby tile was nearly invisible on a dark taskbar. | Drawn at the exact size for the taskbar's scale and built as a PNG icon. Shows the format, a soundbar when nothing plays, dimmed when off or away, a red mark when muted. | `TrayIconTests`; renders at 16 to 48 pixels |
+| P2-28 | Holding a volume shortcut changed the volume once, and no shortcut gave any feedback. | Held volume shortcuts repeat evenly. A small on-screen display (`OsdWindow`) shows the result, or why nothing happened. | `VolumeShortcutTests`, `OsdWindowTests` |
+| P2-29 | Sliders: a press on the track jumped but could not be dragged on; each small step of a touchpad or fine wheel counted as a whole one; End set the volume to 100; the rear level at 0 looked half full; disabled sliders stayed bright blue. | `LevelSlider` (`Controls/`), `WheelStepCounter`. The wheel works anywhere in the flyout, and over the rear slider changes the rear level. | `LevelSliderTests`, `WheelCountsWholeNotches` |
+| P2-30 | A thick focus ring stayed after a mouse click and came back on every open. | Focus visuals (keyboard only); the focus is cleared on open. | Renders |
+| P2-31 | A card that appeared while the flyout was open could push it down over the taskbar. | It keeps its lower edge when its height changes. | Hidden desktop (below) |
+| P2-32 | The flyout flashed at a default position when it opened, moved by a 16 ms timer, and its first opening took about 0.3 s. | Cloaked by DWM until it is placed and drawn; moved once per frame (`FrameAnimation`); created and laid out while the app is idle (`Prepare`). | `PreparedFlyoutIsLaidOutButNotShown`; measurements below |
+| P2-33 | A mode tile flipped on every click, also when the command could not be sent. | `ActionTile` shows only what the soundbar reports. | `TileShowsTheSoundbarsStateNotTheClick` |
+| P2-34 | Everything dropped to zeros when the connection was lost; muted was barely visible; the channel count appeared twice; inputs had three spellings. | The last levels stay, dimmed; muted is grey with a crossed-out speaker; one label per format (`CodecTaxonomy.Describe`) and one name per input. | `LastLevelsStayWhileTheSoundbarIsAway`, `FormatSplitsIntoItsNameAndItsVariant`, `ChannelsAreNamedOnce` |
+| P2-35 | Disabled buttons looked more active than enabled ones, tile names sat at different heights, accent buttons had square corners, light-theme chips were white on white, and the flyout's 12-pixel corners sat inside the 8-pixel ones Windows draws. | Shared styles in `AppResources.xaml`, one icon slot for every tile, 8-pixel corners. | Renders |
+| P2-36 | While Settings was open, a click on the tray icon only brought Settings forward. Shortcut keys were shown by their code names (`OemPlus`), and recording one that is in use triggered it. | Settings is modeless; keys are shown as printed; shortcuts are released while one is recorded. A refused Save opens the page with the field in question. | `SettingsWindowTests` |
+| P2-37 | Settings: every description was semi-bold (inherited from the selected tab), pages started at different heights, and the last shortcut was cut off. | New layout: pages in a side list, one row style (`SettingRow`), switches instead of check boxes. | `EveryPageLooksLikeTheOthers`; renders |
+| P2-38 | The sign-in window's progress was never visible: the embedded browser is a window of its own and Windows draws it over WPF content. Fetching the keys looked like a hang. | The browser is hidden while progress shows, and the text says what is happening. | An isolated WebView2 with a local page: it covers WPF content while visible, and loads its page while hidden. `BrowserIsOutOfSightWhileProgressShows`. **Not run against Sony's page.** |
+| P2-39 | The soundbar picker opened in a corner instead of the centre when nothing owned it, a double-click on empty space chose the selected soundbar, each row showed the type ("Speaker") instead of the model, and a screen reader read out the class name. | Centred; only a double-click on a row counts; the model is shown when it differs from the name; rows are named. | `SoundbarsAreNamedForEveryone`, `ModelIsShownOnlyBesideAnotherName`; renders |
+| P2-40 | In Windows contrast themes the text on accent buttons and active tiles and the link in the sign-in window could hardly be read: WPF's dictionary for these themes keeps the user's accent colour. It also paints strong fills in the window's own colour, which made the redesign's slider rails and a muted level invisible. | `ContrastColors` puts the contrast theme's own colours over WPF's whenever a window's appearance is applied. | `ContrastThemeGetsItsOwnColorsAndTheThemeItsOwnBack`; every window rendered in a dark and a light contrast theme, simulated in the harness by filling WPF's `SystemColors` cache. **Not seen under a real one.** |
+| P2-41 | A minimized Settings, sign-in or soundbar-picker window did not come back when it was asked for again. With one of the last two open, a click on the tray icon did nothing visible. | `WindowActivation.BringForward` restores it first; `Window.Activate` alone leaves it minimized. | Hidden desktop: Settings comes back normal or maximized, as it was. No unit test, because it would take the focus from whoever runs it. |
+
+New besides the fixes: the wheel over the tray icon changes the volume and a middle click mutes; an
+announcement of a new sound format (off by default); mute and power in the tray menu; keys in the
+flyout (arrows, Page Up/Down, M, N, S, V; everything but the arrows counts once while held, or a held
+M would flip back and forth); a colour glow behind the badge that follows the format; "Turn on" where
+the format is shown in standby; "Soundbar not found" after 12 s of searching with the flyout open.
+
+### How it was checked
+
+- `-warnaserror` Release build and `dotnet format --verify-no-changes` clean. Tests: 573 before, 681
+  now, none failing. The PC has SDK 10.0.302, which `global.json` refuses, so the format check and
+  the publishes ran in a scratch copy without that file.
+- Each fix with a test was reverted on its own in a scratch copy to see the test fail: 14 in the
+  engine and parser, 51 in the UI. Two UI ones were missed at first. One was a `catch` that could
+  never run (`Timer.Change` after `Dispose` does not throw on .NET 10; removed), the other a test
+  that compared a setting with itself (fixed).
+- Both variants were published in the release's order; each folder holds one executable. The render
+  harness was published as a single file both ways and opened every window without an error. The
+  framework-dependent app itself has run since the install below; the self-contained one was not
+  started, because a second copy only signals the first.
+- Windows were rendered in a harness outside the repository, on a private Windows desktop
+  (`CreateDesktop`), so nothing appeared on the reporter's screen: every state of the flyout in dark
+  and light at 300 % and 100 %, the other windows in dark and light, everything in two contrast
+  themes.
+- DWM reports the flyout cloaked right after the call that opens it and not cloaked afterwards
+  (`DWMWA_CLOAKED`), also when it is opened and closed in quick succession. While it moves, a frame
+  comes every 15 to 23 ms on average at 300 %.
+- Processor time with the windows hidden: 0.0 % of one core when connected, below 1 % while searching,
+  before and after the flyout and the on-screen display were open. The turning ring costs 15 % of one
+  core at 300 %, only while the flyout is open and searching.
+- First opening, from the click to the first visible frame, at 300 % on that desktop: v2.3.5
+  326 ms; now 62 to 65 ms (about 215 ms without `Prepare`). Preparing costs about 9 MB while the
+  flyout has not been opened; after the first opening the memory equals v2.3.5's (67 to 69 MB).
+
+### Installed 2026-12-23 01:30
+
+The framework-dependent publish of this working tree (on `7091f82`; product version `2.3.5` without a
+commit, because it was built in a copy without a repository), SHA-256
+`433F16B221EF2F10BCD952333E0397816507E7F177B1ADAAA996690C44A0C3C2`, copied over
+`Documents\bin\BraviaTheatrePC.exe` and started with `explorer.exe`. The v2.3.5 exe it replaced
+(SHA-256 `6D8DB948...73F2D54A`) is kept as `BraviaTheatrePC.exe.2.3.5.bak`. Rollback: exit the app,
+copy the `.bak` over the exe, start it again; v2.3.5 ignores the three new settings.
+
+The running copy was not force-stopped this time. `WM_QUERYENDSESSION` with `ENDSESSION_CLOSEAPP`,
+sent to its windows, is what Windows' Restart Manager does for an installer, and WPF answers it with
+a normal shutdown: it was gone after 43 ms. Prefer this to `Stop-Process` for the next install.
+
+- Connected on port 55051 1.1 s after the start; 47 MB private bytes, 58 MB once the flyout had been
+  opened. No processor time at all in 45 s once settled (7 minutes in); short bursts in the first
+  two minutes. `coreclr.dll` comes from the 10.0.15 folder, `WebView2Loader.dll` is pinned,
+  `settings.json` is unchanged, nothing was logged and no crash was reported.
+- On the real screen at 300 %, over a patterned window and after 20 s without input, the message
+  Explorer sends for a click opened the installed copy's flyout: tinted, blurred acrylic with its
+  edge, the soundbar's real state, a smooth slide and fade both ways. It was visible 150 to 190 ms
+  after the click, with a screen recorder running; without one it was not measured. The figures for
+  the first opening above are from the private desktop.
+- The tray icon is sharp on the taskbar. The tray menu and the on-screen display (volume and format)
+  were shown there by the harness, with the same code and a simulated soundbar.
+
+### After the first day in use, 2026-12-23
+
+- The owner likes the redesign and asked for "Idle" where the flyout said "Nothing playing" and
+  "Waiting for sound". It is that one word now, as in v2.3.5, in the flyout, the tray menu and the
+  tooltip (`SoundbarPlayingNothingIsIdleEverywhere`).
+- First real wake with it, at 13:51:03: the keepalive failed at 13:51:06 and no connection attempt
+  failed after that. (The log level is Critical, so the reconnect itself is not in the log.) On
+  2026-12-19 v2.3.5 still had failing attempts 35 s after a wake.
+- The daily credential renewal at 13:56 ran on the open connection.
+- It held 115 MB private bytes by then, 58 MB the night before. That is not a leak: 61 MB of it was
+  the managed heap, which .NET lets grow in proportion to the processor's L3 cache (96 MB there)
+  before it collects. In the harness the live heap, handles, GDI and USER objects are the same
+  after 70 openings of the flyout, the tray menu and the on-screen display, and after 62 of
+  Settings, as after 6. Settings leaves the most to collect.
+
+### Dead ends
+
+- Fading the acrylic itself (layered-window alpha) was not tried: the experiment waited for a
+  minute without input, which never came. The content fades and the window slides, as before.
+- `TabPanel` ignores its children's margins; the Settings list uses a `StackPanel` as items host.
+- A lighter `Prepare` that only creates the flyout left 103 ms; one that also shows it cloaked
+  gained another 10 ms for 8 MB more. Creating and laying out was the best trade.
+
+### Open
+
+- Not checked on the reporter's PC by an agent, because it needs their hands or changes the volume:
+  the slider under a real mouse, wheel and middle click over the tray icon, held shortcuts, recording
+  a shortcut, the format announcement, and signing in on Sony's page.
+- The screenshots in the README show the design of August. They are captures of the owner's desktop,
+  so retaking them is left to the owner.
+- Next step, when the owner agrees: commit to `main` and release. It adds features, so v2.4.0. Then
+  replace the installed working-tree build with the release asset, as after earlier releases.

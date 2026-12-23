@@ -13,7 +13,11 @@ public enum CredentialRenewalStatus
 public sealed record CredentialRenewalResult(
     CredentialRenewalStatus Status,
     SonyCredentials? Credentials = null,
-    string? Diagnostic = null);
+    string? Diagnostic = null)
+{
+    /// <summary>False when the renewal failed before it got as far as Sony's cloud.</summary>
+    public bool ReachedSony { get; init; } = true;
+}
 
 /// <summary>Serializes credential installation and silent renewal.</summary>
 public sealed class SonyCredentialLifecycle
@@ -163,7 +167,10 @@ public sealed class SonyCredentialLifecycle
                     SonyOAuthFailureKind.ReauthenticationRequired =>
                         new(CredentialRenewalStatus.AuthenticationRequired, Diagnostic: "Sony authorization must be renewed interactively."),
                     SonyOAuthFailureKind.Transient =>
-                        new(CredentialRenewalStatus.TransientFailure, Diagnostic: "Sony credential renewal is temporarily unavailable."),
+                        new(CredentialRenewalStatus.TransientFailure, Diagnostic: "Sony credential renewal is temporarily unavailable.")
+                        {
+                            ReachedSony = error.ReachedSony
+                        },
                     SonyOAuthFailureKind.DeviceAssociationRequired =>
                         new(CredentialRenewalStatus.DeviceAssociationRequired, Diagnostic: "The Sony soundbar association needs attention."),
                     _ => Failed("Sony returned an invalid credential-renewal response.")

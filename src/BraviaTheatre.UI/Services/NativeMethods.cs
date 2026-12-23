@@ -9,6 +9,7 @@ namespace BraviaTheatre.UI.Services;
 /// </summary>
 internal static partial class NativeMethods
 {
+    internal const uint MonitorDefaultToPrimary = 0x00000001;
     internal const uint MonitorDefaultToNearest = 0x00000002;
     internal const uint SwpNoSize = 0x0001;
     internal const uint SwpNoMove = 0x0002;
@@ -70,6 +71,9 @@ internal static partial class NativeMethods
 
     [LibraryImport("user32.dll")]
     internal static partial uint GetDpiForWindow(IntPtr hwnd);
+
+    [LibraryImport("dwmapi.dll")]
+    internal static partial int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int valueSize);
 
     [LibraryImport("user32.dll")]
     internal static partial int GetMessageTime();

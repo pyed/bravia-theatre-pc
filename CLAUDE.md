@@ -44,9 +44,13 @@ src/BraviaTheatre.Core/      no UI dependencies
 src/BraviaTheatre.UI/        WPF app; assembly and exe name BraviaTheatrePC
   App.xaml.cs  startup, single instance, logging, unhandled-error handling, engine lifetime
   AppResources.xaml  app-wide styles (merged by App.xaml, loaded by the UI test fixture)
+  Controls/    the app's own controls (LevelSlider, ActionTile, SettingRow, ShortcutBox, ...) and
+               animation (Motion, FrameAnimation)
   Services/    tray icon, hotkeys, DPAPI credential store, backdrop, native library pinning,
-               EngineStateRelay (engine thread to UI thread), NativeMethods (shared Win32), ...
-  Views/       FlyoutWindow, TrayMenuWindow, SettingsWindow, AuthDialog, DeviceSelectionDialog
+               EngineStateRelay (engine thread to UI thread), NetworkChangeWatcher, NativeMethods
+               (shared Win32), ...
+  Views/       FlyoutWindow, TrayMenuWindow, SettingsWindow, OsdWindow (on-screen display),
+               AuthDialog, DeviceSelectionDialog
 tests/BraviaTheatre.Tests/   xUnit v3 (VSTest mode); references both projects
 ```
 
@@ -143,6 +147,15 @@ is not on `main` or whose version differs from `<Version>` in `Directory.Build.p
   can drop a hidden window's acrylic (the flyout came up fully transparent after days of sleep and
   resume). The flyout and tray menu therefore turn the accent on just before each show and off once
   hidden (HANDOFF section 11); re-applying the same accent repairs nothing.
+- **Opening the flyout.** Windows shows a new window at a default position before it can be placed, so
+  `BeginOpen` keeps it cloaked (DWM) until it is placed and drawn. `App` creates it and lays it out
+  while idle (`Prepare`), which takes most of the wait out of the first opening. `FrameAnimation`
+  moves it once per frame and ends by the clock, because frames can stop while the display is off.
+- **Contrast themes.** WPF's Fluent dictionary for them keeps the user's accent colour and paints
+  strong fills in the window's own colour. `ContrastColors` corrects the brushes this app uses; add
+  any other accent or fill brush you start using to its `Corrections`.
+- **WebView2 covers WPF.** The browser in `AuthDialog` is a window of its own, which Windows draws over
+  any WPF content in its place. To show something there, hide the browser; it keeps loading.
 - **Error dialogs** go through `ErrorDialogGate`: one at a time, and the same failure at most once
   every ten minutes. A failure inside a window-message handler repeats for every message, and a
   modal dialog pumps messages, so ungated dialogs stack.
@@ -165,7 +178,12 @@ is not on `main` or whose version differs from `<Version>` in `Directory.Build.p
 - **Engine state.** Each connection gets a generation number. State changes and queued commands
   from an older generation are dropped, and published snapshots carry a sequence so subscribers
   never see an older state after a newer one. Keep both properties when changing the engine;
-  `EngineRegressionTests` and `AuthRequiredRegressionTests` cover them.
+  `EngineRegressionTests` and `AuthRequiredRegressionTests` cover them. Nothing is published, and no
+  command taken, before a connection's first snapshot. The soundbar reports every command back,
+  often after the next one was sent, so `OwnWrites` ignores the report of a value the engine has
+  since replaced, for at most 3 seconds (`OwnCommandReportTests`). `CheckConnection` cuts the retry
+  and keepalive waits short after a network change, a resume, or when the user is waiting
+  (`ConnectionRecoveryTests`).
 
 ## Verifying single-file behavior
 

@@ -1,4 +1,5 @@
 using System.Windows.Input;
+using BraviaTheatre.UI.Controls;
 using BraviaTheatre.UI.Models;
 using BraviaTheatre.UI.Services;
 
@@ -34,12 +35,9 @@ public sealed class HotkeyParsingTests
     [InlineData(Key.D9)]
     public void SettingsWindowDigitRenderingRoundTripsToTheSameKey(Key key)
     {
-        // Mirrors SettingsWindow.HotkeyBox_PreviewKeyDown, which rewrites "D5" to "5".
-        var rendered = key.ToString();
-        if (rendered.StartsWith('D') && rendered.Length == 2 && char.IsAsciiDigit(rendered[1]))
-            rendered = rendered[1].ToString();
+        var recorded = ShortcutBox.Format(ModifierKeys.Control | ModifierKeys.Alt, key);
 
-        Assert.True(GlobalHotkeyService.TryParseHotkey($"Ctrl + Alt + {rendered}", out _, out var virtualKey));
+        Assert.True(GlobalHotkeyService.TryParseHotkey(recorded, out _, out var virtualKey));
         Assert.Equal((uint)KeyInterop.VirtualKeyFromKey(key), virtualKey);
     }
 

@@ -288,59 +288,122 @@ internal sealed class FlyoutTransitionController
         new(++_generation, target);
 }
 
-internal readonly record struct SoundbarUiPresentation(
-    bool ShowAuthenticationPrompt,
-    bool ControlsEnabled,
-    string TrayTooltip,
-    string TrayMenuHeader,
-    bool ShowDeviceAssociationPrompt = false);
+/// <summary>
+/// What the app says about a state, for every surface that says it: the flyout's status card, the
+/// tray tooltip and the tray menu.
+/// </summary>
+internal readonly record struct SoundbarUiPresentation
+{
+    public required string DeviceName { get; init; }
+
+    /// <summary>The status in a few words, such as "Dolby Atmos" or "Standby".</summary>
+    public required string Title { get; init; }
+
+    /// <summary>What belongs under the title, such as "TrueHD · 7.1 ch".</summary>
+    public string? Detail { get; init; }
+
+    public required string TrayTooltip { get; init; }
+
+    public bool ShowAuthenticationPrompt { get; init; }
+    public bool ShowDeviceAssociationPrompt { get; init; }
+    public bool ControlsEnabled { get; init; }
+    public bool IsSearching { get; init; }
+    public bool CanTurnOn { get; init; }
+
+    public string TrayMenuHeader => CodecTaxonomy.JoinParts(Title, Detail);
+}
 
 internal static class SoundbarUiPresentationFactory
 {
+    internal const string AppName = "BRAVIA Theatre PC";
+    private const string DefaultDeviceName = "BRAVIA Theatre";
+
     public static SoundbarUiPresentation Create(SoundbarState state)
     {
+        var deviceName = string.IsNullOrWhiteSpace(state.DeviceName) ? DefaultDeviceName : state.DeviceName;
+
         if (state.AuthRequired)
         {
-            return new SoundbarUiPresentation(
-                ShowAuthenticationPrompt: true,
-                ControlsEnabled: false,
-                TrayTooltip: "BRAVIA Theatre PC • Sony account sign-in required",
-                TrayMenuHeader: "BRAVIA Theatre | Sony account sign-in required");
+            const string title = "Sony account sign-in required";
+            return new SoundbarUiPresentation
+            {
+                DeviceName = deviceName,
+                Title = title,
+                TrayTooltip = Lines(AppName, title),
+                ShowAuthenticationPrompt = true
+            };
         }
 
         if (state.DeviceAssociationRequired)
         {
-            return new SoundbarUiPresentation(
-                ShowAuthenticationPrompt: false,
-                ControlsEnabled: false,
-                TrayTooltip: "BRAVIA Theatre PC • Choose your soundbar to reconnect",
-                TrayMenuHeader: "BRAVIA Theatre | Choose your soundbar to reconnect",
-                ShowDeviceAssociationPrompt: true);
+            const string title = "Choose your soundbar to reconnect";
+            return new SoundbarUiPresentation
+            {
+                DeviceName = deviceName,
+                Title = title,
+                TrayTooltip = Lines(AppName, title),
+                ShowDeviceAssociationPrompt = true
+            };
         }
 
         if (!state.Connected)
         {
-            return new SoundbarUiPresentation(
-                ShowAuthenticationPrompt: false,
-                ControlsEnabled: false,
-                TrayTooltip: "BRAVIA Theatre PC • Disconnected — retrying...",
-                TrayMenuHeader: "BRAVIA Theatre | Disconnected — retrying...");
+            const string detail = "Looking for your soundbar";
+            return new SoundbarUiPresentation
+            {
+                DeviceName = deviceName,
+                Title = "Connecting…",
+                Detail = detail,
+                TrayTooltip = Lines(AppName, detail),
+                IsSearching = true
+            };
         }
 
-        var deviceName = state.DeviceName ?? "BRAVIA Theatre";
         if (!state.Power)
         {
-            return new SoundbarUiPresentation(
-                ShowAuthenticationPrompt: false,
-                ControlsEnabled: false,
-                TrayTooltip: $"{deviceName} • Standby",
-                TrayMenuHeader: "Standby");
+            const string title = "Standby";
+            return new SoundbarUiPresentation
+            {
+                DeviceName = deviceName,
+                Title = title,
+                Detail = "The soundbar is off",
+                TrayTooltip = Lines(deviceName, title),
+                CanTurnOn = true
+            };
         }
 
-        return new SoundbarUiPresentation(
-            ShowAuthenticationPrompt: false,
-            ControlsEnabled: true,
-            TrayTooltip: $"{deviceName} • {state.HumanCodec} • Vol: {state.Volume}{(state.Mute ? " (Muted)" : "")}",
-            TrayMenuHeader: $"{state.HumanCodec} | Vol: {state.Volume}");
+        var (sound, detailLine) = DescribeSound(state);
+        return new SoundbarUiPresentation
+        {
+            DeviceName = deviceName,
+            Title = sound,
+            Detail = detailLine,
+            TrayTooltip = Lines(
+                deviceName,
+                CodecTaxonomy.JoinParts(sound, detailLine),
+                CodecTaxonomy.JoinParts($"Volume {state.Volume}", state.Mute ? "Muted" : null)),
+            ControlsEnabled = true
+        };
     }
+
+    /// <summary>The input under the name the app uses everywhere for it.</summary>
+    public static string InputName(string? function) => function?.Trim().ToLowerInvariant() switch
+    {
+        null or "" or "hdmi" => "HDMI",
+        "tv" => "TV",
+        "bluetooth" => "Bluetooth",
+        { } other => other.ToUpperInvariant()
+    };
+
+    private static (string Title, string? Detail) DescribeSound(SoundbarState state)
+    {
+        if (!CodecTaxonomy.IsPlaying(state.Codec)) return ("Idle", null);
+
+        var label = CodecTaxonomy.Describe(state.Codec);
+        var detail = CodecTaxonomy.JoinParts(label.Detail, CodecTaxonomy.FormatChannel(state.Channel));
+        return (label.Title, detail.Length == 0 ? null : detail);
+    }
+
+    // The shell shows a tooltip's line breaks, and a line per fact reads faster than one long row.
+    private static string Lines(params string[] lines) => string.Join('\n', lines);
 }

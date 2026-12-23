@@ -20,25 +20,28 @@
         TextOptions.TextFormattingMode="Display">
 
     <Window.Resources>
+        <!-- One menu row: the glyph in Tag, the text in Content. -->
         <Style x:Key="TrayMenuButton" TargetType="Button">
-            <Setter Property="Height" Value="42"/>
-            <Setter Property="Padding" Value="11,0"/>
+            <Setter Property="Height" Value="36"/>
+            <Setter Property="FontSize" Value="14"/>
             <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="BorderBrush" Value="Transparent"/>
             <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}"/>
-            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="FocusVisualStyle" Value="{DynamicResource DefaultControlFocusVisualStyle}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
                         <Border x:Name="RowBorder"
                                 Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="1"
-                                CornerRadius="6"
-                                Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                              VerticalAlignment="Center"/>
+                                CornerRadius="4"
+                                Padding="11,0">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="16"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{TemplateBinding Tag}" Style="{StaticResource IconGlyph}"/>
+                                <ContentPresenter Grid.Column="1" Margin="13,0,0,1" VerticalAlignment="Center"/>
+                            </Grid>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
@@ -48,15 +51,18 @@
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="RowBorder" Property="Background"
                                         Value="{DynamicResource SubtleFillColorTertiaryBrush}"/>
-                            </Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="RowBorder" Property="BorderBrush"
-                                        Value="{DynamicResource FocusStrokeColorOuterBrush}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
+        </Style>
+
+        <Style x:Key="MenuDivider" TargetType="Border">
+            <Setter Property="Height" Value="1"/>
+            <Setter Property="Margin" Value="-4,4"/>
+            <Setter Property="Background" Value="{DynamicResource DividerStrokeColorDefaultBrush}"/>
         </Style>
     </Window.Resources>
 
@@ -66,76 +72,61 @@
             Background="Transparent"
             BorderBrush="{DynamicResource SurfaceStrokeColorFlyoutBrush}"
             BorderThickness="1"
-            CornerRadius="10"
+            CornerRadius="8"
             Padding="4">
-        <StackPanel>
-            <TextBlock x:Name="TxtStatus"
-                       Text="BRAVIA Theatre | Connecting…"
-                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                       FontSize="12"
-                       FontWeight="SemiBold"
-                       TextTrimming="CharacterEllipsis"
-                       Margin="11,7,11,8"/>
+        <StackPanel x:Name="Rows"
+                    KeyboardNavigation.DirectionalNavigation="Cycle"
+                    KeyboardNavigation.TabNavigation="Cycle">
+            <StackPanel Margin="11,8,11,6">
+                <TextBlock x:Name="TxtDeviceName"
+                           Text="BRAVIA Theatre"
+                           FontSize="14"
+                           FontWeight="SemiBold"
+                           TextTrimming="CharacterEllipsis"/>
+                <TextBlock x:Name="TxtStatus"
+                           Text="Connecting…"
+                           Style="{StaticResource CaptionText}"
+                           TextWrapping="NoWrap"
+                           TextTrimming="CharacterEllipsis"
+                           Margin="0,1,0,0"/>
+            </StackPanel>
 
-            <Border Height="1"
-                    Background="{DynamicResource DividerStrokeColorDefaultBrush}"
-                    Margin="-4,0,-4,3"/>
+            <Border Style="{StaticResource MenuDivider}"/>
 
-            <Button Style="{StaticResource TrayMenuButton}"
-                    Click="OpenControls_Click"
-                    AutomationProperties.Name="Open quick controls">
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="30"/>
-                        <ColumnDefinition Width="*"/>
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Text="&#xE8A7;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="17" VerticalAlignment="Center"/>
-                    <TextBlock Grid.Column="1" Text="Open quick controls" FontSize="14" VerticalAlignment="Center"/>
-                </Grid>
-            </Button>
+            <StackPanel x:Name="SoundbarRows">
+                <Button x:Name="BtnMute"
+                        Tag="&#xE74F;"
+                        Content="Mute"
+                        Style="{StaticResource TrayMenuButton}"
+                        Click="Mute_Click"/>
+                <Button x:Name="BtnPower"
+                        Tag="&#xE7E8;"
+                        Content="Turn off"
+                        Style="{StaticResource TrayMenuButton}"
+                        Click="Power_Click"/>
+                <Border Style="{StaticResource MenuDivider}"/>
+            </StackPanel>
 
-            <Button Style="{StaticResource TrayMenuButton}"
-                    Click="Settings_Click"
-                    AutomationProperties.Name="Settings">
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="30"/>
-                        <ColumnDefinition Width="*"/>
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Text="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="17" VerticalAlignment="Center"/>
-                    <TextBlock Grid.Column="1" Text="Settings" FontSize="14" VerticalAlignment="Center"/>
-                </Grid>
-            </Button>
+            <Button Tag="&#xE9E9;"
+                    Content="Open quick controls"
+                    Style="{StaticResource TrayMenuButton}"
+                    Click="OpenControls_Click"/>
+            <Button Tag="&#xE713;"
+                    Content="Settings"
+                    Style="{StaticResource TrayMenuButton}"
+                    Click="Settings_Click"/>
+            <Button Tag="&#xE77B;"
+                    Content="Sony account setup"
+                    Style="{StaticResource TrayMenuButton}"
+                    Click="Account_Click"/>
 
-            <Button Style="{StaticResource TrayMenuButton}"
-                    Click="Account_Click"
-                    AutomationProperties.Name="Sony account setup">
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="30"/>
-                        <ColumnDefinition Width="*"/>
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Text="&#xE77B;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="17" VerticalAlignment="Center"/>
-                    <TextBlock Grid.Column="1" Text="Sony account setup" FontSize="14" VerticalAlignment="Center"/>
-                </Grid>
-            </Button>
+            <Border Style="{StaticResource MenuDivider}"/>
 
-            <Border Height="1"
-                    Background="{DynamicResource DividerStrokeColorDefaultBrush}"
-                    Margin="-4,3,-4,3"/>
-
-            <Button Style="{StaticResource TrayMenuButton}"
+            <Button Tag="&#xE711;"
+                    Content="Exit"
+                    Style="{StaticResource TrayMenuButton}"
                     Click="Exit_Click"
-                    AutomationProperties.Name="Exit BRAVIA Theatre PC">
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="30"/>
-                        <ColumnDefinition Width="*"/>
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Text="&#xE8BB;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="17" VerticalAlignment="Center"/>
-                    <TextBlock Grid.Column="1" Text="Exit" FontSize="14" VerticalAlignment="Center"/>
-                </Grid>
-            </Button>
+                    AutomationProperties.Name="Exit BRAVIA Theatre PC"/>
         </StackPanel>
     </Border>
 </Window>

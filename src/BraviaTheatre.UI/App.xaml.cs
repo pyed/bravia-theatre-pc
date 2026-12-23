@@ -18,6 +18,8 @@ public partial class App : Application
 {
     private const string MutexName = "BraviaTheatrePC_SingleInstance_Mutex_2026";
     private const int MaxLoggedStackFrames = 16;
+    // As much as Windows gives one notch over its own volume icon.
+    private const int TrayWheelStep = 2;
     private Mutex? _singleInstanceMutex;
     private bool _ownsSingleInstanceMutex;
 
@@ -26,7 +28,9 @@ public partial class App : Application
     private FlyoutWindow? _flyout;
     private TrayMenuWindow? _trayMenu;
     private NativeTrayIcon? _trayIcon;
+    private OsdWindow? _osd;
     private GlobalHotkeyService? _hotkeyService;
+    private NetworkChangeWatcher? _networkWatcher;
     private SonyCredentialLifecycle? _credentialLifecycle;
     private AppSettings _settings = new();
     // One for the app's lifetime, so each engine continues the last one's sweep and pauses.
@@ -44,6 +48,7 @@ public partial class App : Application
     private SoundbarState _latestState = SoundbarState.Disconnected;
     private readonly TrayContextMenuCoordinator _trayMenuCoordinator = new();
     private readonly TrayAttentionNotifier _attentionNotifier = new();
+    private readonly FormatChangeNotifier _formatNotifier = new();
 
     public App()
     {
@@ -258,6 +263,12 @@ public partial class App : Application
 
         Log("Credentials loaded successfully.", DiagnosticLevel.Info);
 
+        _networkWatcher = new NetworkChangeWatcher(() =>
+        {
+            Log("The network changed or the PC woke; checking the connection.", DiagnosticLevel.Info);
+            _engine?.CheckConnection(ConnectionCheckReason.NetworkChanged);
+        });
+
         // Initialize System Tray
         var trayIconShown = InitializeTray();
         ReplaceEngine();
@@ -340,9 +351,13 @@ public partial class App : Application
             {
                 Log("Tray notification selected. Showing flyout...", DiagnosticLevel.Verbose);
                 ShowPrimarySurface();
-            }
+            },
+            MiddleClickAction = ToggleMuteFromTray,
+            ResumedAction = () => _networkWatcher?.NoteChange(),
+            DisplayChangedAction = ShowTrayState
         };
-        var shown = _trayIcon.Show(IconHelper.GetTrayIcon("idle"), "BRAVIA Theatre PC");
+        ApplyTraySettings();
+        var shown = _trayIcon.Show(TrayIconFor(_latestState), "BRAVIA Theatre PC");
         if (shown)
             Log("Native System Tray Icon shown.", DiagnosticLevel.Info);
         else
@@ -377,12 +392,12 @@ public partial class App : Application
     {
         if (_settingsWindow != null)
         {
-            _settingsWindow.Activate();
+            _settingsWindow.BringForward();
             return;
         }
 
         var previousSettings = _settings;
-        var win = new SettingsWindow(_settings, () => ShowAuthDialog(restartEngine: true));
+        var win = new SettingsWindow(_settings, () => ShowAuthDialog(restartEngine: true), PauseShortcuts);
         _settingsWindow = win;
         win.Closed += (_, _) => _settingsWindow = null;
 
@@ -404,9 +419,56 @@ public partial class App : Application
                 _flyout?.ApplySettings(_settings);
                 ApplyHotkeySettings(showUserError: true);
             }
+            ApplyTraySettings();
         };
 
-        win.ShowDialog();
+        // Not modal: the flyout and the tray menu keep working next to it.
+        win.Show();
+        win.Activate();
+    }
+
+    private void PauseShortcuts(bool pause)
+    {
+        if (pause)
+            _hotkeyService?.Suspend();
+        else if (_hotkeyService?.Resume() is { Success: false } result)
+            Log($"Hotkey registration failed: {result.Message}", DiagnosticLevel.Critical);
+    }
+
+    private void ApplyTraySettings()
+    {
+        if (_trayIcon != null)
+            _trayIcon.WheelAction = _settings.TrayWheelVolume ? StepVolumeFromTray : null;
+    }
+
+    private void StepVolumeFromTray(int steps)
+    {
+        _ = _engine?.StepVolumeAsync(steps * TrayWheelStep);
+        ShowOnScreenDisplay(OsdSubject.Volume);
+    }
+
+    private void ToggleMuteFromTray()
+    {
+        _ = _engine?.ToggleMuteAsync();
+        ShowOnScreenDisplay(OsdSubject.Mute);
+    }
+
+    private void TogglePowerFromTray()
+    {
+        _ = _engine?.TogglePowerAsync();
+        ShowOnScreenDisplay(OsdSubject.Power);
+    }
+
+    private void ShowOnScreenDisplay(OsdSubject subject)
+    {
+        if (_isShuttingDown || _engine is not { } engine) return;
+        // Whoever uses a shortcut during an outage is waiting for the soundbar.
+        engine.CheckConnection(ConnectionCheckReason.UserIsWaiting);
+        // An open flyout shows the change itself.
+        if (!_settings.ShowOnScreenDisplay || _flyout?.IsVisible == true) return;
+
+        _osd ??= new OsdWindow();
+        _osd.Show(subject, engine.CurrentState);
     }
 
     private bool ShowAuthDialog(bool restartEngine)
@@ -415,7 +477,7 @@ public partial class App : Application
         CancelDeviceRecovery();
         if (_authDialog != null)
         {
-            _authDialog.Activate();
+            _authDialog.BringForward();
             return false;
         }
 
@@ -441,7 +503,7 @@ public partial class App : Application
             return;
         if (_deviceRecoveryCts != null)
         {
-            _deviceSelectionDialog?.Activate();
+            _deviceSelectionDialog?.BringForward();
             return;
         }
 
@@ -555,11 +617,14 @@ public partial class App : Application
             SubnetProbes = _subnetProbes
         };
         _engine = newEngine;
-        _hotkeyService = new GlobalHotkeyService(newEngine);
+        _hotkeyService = new GlobalHotkeyService(newEngine, ShowOnScreenDisplay);
         ApplyHotkeySettings(showUserError: showHotkeyErrors);
         _engineStateChangedHandler = state => OnEngineStateChanged(generation, state);
         newEngine.StateChanged += _engineStateChangedHandler;
         newEngine.Start();
+        Dispatcher.BeginInvoke(
+            () => EnsureFlyout()?.Prepare(),
+            System.Windows.Threading.DispatcherPriority.ApplicationIdle);
         Log("Engine started and running in system tray.", DiagnosticLevel.Info);
     }
 
@@ -613,9 +678,8 @@ public partial class App : Application
 
     private void ShowPrimarySurface()
     {
-        if (_deviceSelectionDialog != null) { _deviceSelectionDialog.Activate(); return; }
-        if (_authDialog != null) { _authDialog.Activate(); return; }
-        if (_settingsWindow != null) { _settingsWindow.Activate(); return; }
+        if (_deviceSelectionDialog != null) { _deviceSelectionDialog.BringForward(); return; }
+        if (_authDialog != null) { _authDialog.BringForward(); return; }
         EnsureFlyout()?.ShowFlyout(TryGetTrayAnchor());
     }
 
@@ -627,9 +691,8 @@ public partial class App : Application
             return;
         }
 
-        if (_deviceSelectionDialog != null) { _deviceSelectionDialog.Activate(); return; }
-        if (_authDialog != null) { _authDialog.Activate(); return; }
-        if (_settingsWindow != null) { _settingsWindow.Activate(); return; }
+        if (_deviceSelectionDialog != null) { _deviceSelectionDialog.BringForward(); return; }
+        if (_authDialog != null) { _authDialog.BringForward(); return; }
         EnsureFlyout()?.ToggleFromTray(activation, TryGetTrayAnchor());
     }
 
@@ -642,7 +705,8 @@ public partial class App : Application
             _engine,
             _settings,
             () => ShowAuthDialog(restartEngine: true),
-            () => _ = ChooseSoundbarAsync());
+            () => _ = ChooseSoundbarAsync(),
+            OpenSettingsWindow);
         flyout.UpdateState(_latestState);
         _flyout = flyout;
         return flyout;
@@ -679,6 +743,8 @@ public partial class App : Application
         if (_trayMenu != null) return _trayMenu;
 
         var menu = new TrayMenuWindow(
+            ToggleMuteFromTray,
+            TogglePowerFromTray,
             ShowPrimarySurface,
             OpenSettingsWindow,
             () => ShowAuthDialog(restartEngine: true),
@@ -726,24 +792,34 @@ public partial class App : Application
     private void ApplyStateToUi(SoundbarState state)
     {
         _latestState = state;
-        var presentation = SoundbarUiPresentationFactory.Create(state);
-        if (_trayIcon != null)
-        {
-            _trayIcon.UpdateIcon(IconHelper.GetTrayIcon(state.CodecBadgeKind), presentation.TrayTooltip);
-        }
+        ShowTrayState();
 
         // Nobody may open the flyout for days, so say so when the app needs the user, unless
         // they are already in the dialog that resolves it.
         if (_attentionNotifier.Update(state) is { } notification &&
             _authDialog == null && _deviceSelectionDialog == null &&
-            _trayIcon?.ShowNotification(notification.Title, notification.Text) == true)
+            _trayIcon?.ShowNotification(
+                notification.Title,
+                notification.Text,
+                IconHelper.GetNotificationIcon()) == true)
         {
             Log($"Tray notification shown: {notification.Attention}.", DiagnosticLevel.Info);
         }
 
         _trayMenu?.UpdateState(state);
         _flyout?.UpdateState(state);
+        _osd?.UpdateState(state);
+        if (_formatNotifier.Update(state) && _settings.AnnounceFormat)
+            ShowOnScreenDisplay(OsdSubject.Format);
     }
+
+    private static System.Drawing.Icon TrayIconFor(SoundbarState state) =>
+        IconHelper.GetTrayIcon(TrayIconLook.For(state, IconHelper.TaskbarIconSize(), IconHelper.TaskbarInk()));
+
+    private void ShowTrayState() =>
+        _trayIcon?.UpdateIcon(
+            TrayIconFor(_latestState),
+            SoundbarUiPresentationFactory.Create(_latestState).TrayTooltip);
 
     private void ShutdownApp()
     {
@@ -766,6 +842,8 @@ public partial class App : Application
         _isShuttingDown = true;
 
         CancelDeviceRecovery();
+        try { _networkWatcher?.Dispose(); } catch { }
+        try { _osd?.Close(); } catch { }
         try { _authDialog?.Close(); } catch { }
         try { _settingsWindow?.Close(); } catch { }
         try { _trayMenu?.CloseForShutdown(); } catch { }
@@ -789,6 +867,8 @@ public partial class App : Application
         catch { }
         try { _singleInstanceMutex?.Dispose(); } catch { }
 
+        _networkWatcher = null;
+        _osd = null;
         _hotkeyService = null;
         _engine = null;
         _flyout = null;

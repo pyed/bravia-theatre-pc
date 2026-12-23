@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
@@ -14,7 +15,38 @@ namespace BraviaTheatre.Core.Engine;
 
 public sealed class BraviaEngine : IDisposable, IAsyncDisposable
 {
-    private readonly record struct QueuedCommand(long Generation, string Path, object Value);
+    /// <param name="Changes">What the command changed on screen before it was sent.</param>
+    private readonly record struct QueuedCommand(long Generation, string Path, object Value, FieldChange[] Changes);
+
+    private readonly record struct FieldChange(string Field, object Value);
+
+    private enum CommandResult
+    {
+        Accepted,
+        Refused,
+
+        /// <summary>A newer value replaced it before it was sent.</summary>
+        Superseded
+    }
+
+    /// <summary>What this app is changing in one state field; guarded by <c>_stateLock</c>.</summary>
+    private sealed class OwnWrites
+    {
+        /// <summary>Commands queued or on their way that the soundbar has not answered yet.</summary>
+        public int Unanswered;
+
+        /// <summary>The value the field gets once all of them are carried out.</summary>
+        public object? Newest;
+
+        /// <summary>When the soundbar last accepted a command for the field.</summary>
+        public long? AcceptedAt;
+
+        /// <summary>Values sent and not reported back yet, oldest first.</summary>
+        public readonly List<(object Value, long SentAt)> Sent = [];
+    }
+
+    // How long the soundbar may take to carry out a command it accepted and to report the change.
+    internal static readonly TimeSpan SettleWindow = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan CredentialRenewalWindow = TimeSpan.FromMinutes(5);
 
     // A renewal that fails for a reason other than the account (Sony's cloud is down, or returns
@@ -22,7 +54,15 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
     // long as the failure lasted. Renewals get their own, longer backoff instead.
     internal static readonly TimeSpan FirstRenewalRetryDelay = TimeSpan.FromMinutes(1);
     internal static readonly TimeSpan LongestRenewalRetryDelay = TimeSpan.FromMinutes(15);
+
+    // A renewal that never reached Sony costs its cloud nothing, and what is missing is usually this
+    // PC's network in the first seconds after it wakes. Its retries start here and grow to the above.
+    internal static readonly TimeSpan FirstOfflineRenewalRetryDelay = TimeSpan.FromSeconds(10);
     internal const string DefaultDeviceName = "BRAVIA Theatre";
+    private static readonly TimeSpan SettledConnection = TimeSpan.FromSeconds(30);
+    private const int QuickReconnectDelaySeconds = 1;
+    private const int FirstReconnectDelaySeconds = 5;
+    private const int LongestReconnectDelaySeconds = 60;
 
     // The soundbar ends a local session about an hour after the handshake and then rejects every
     // state query, which used to drop the connection on the hour. Renewing well before that, on
@@ -52,7 +92,11 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
 
     /// <summary>A state field, the paths that report it, and how a reported value is applied.</summary>
     /// <param name="Apply">Returns null when the value cannot be used, leaving the field as it was.</param>
-    private sealed record StateField(string Name, string[] Paths, Func<SoundbarState, object, SoundbarState?> Apply);
+    private sealed record StateField(
+        string Name,
+        string[] Paths,
+        Func<SoundbarState, object> Read,
+        Func<SoundbarState, object, SoundbarState?> Apply);
 
     // Snapshots and live notifications both read fields through this table, so a path or a
     // parsing rule cannot differ between the two (they had: only notifications knew
@@ -60,22 +104,31 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
     private static readonly StateField[] StateFields =
     [
         new(nameof(SoundbarState.Power), ["power", "playback_control.power"],
+            state => state.Power,
             (state, value) => state with { Power = ParseBoolean(value) }),
         new(nameof(SoundbarState.Volume), ["volume"],
+            state => state.Volume,
             (state, value) => int.TryParse(value.ToString(), out var volume) ? state with { Volume = volume } : null),
         new(nameof(SoundbarState.Mute), ["mute"],
+            state => state.Mute,
             (state, value) => state with { Mute = ParseBoolean(value) }),
         new(nameof(SoundbarState.NightMode), ["sound_setting.night_mode"],
+            state => state.NightMode,
             (state, value) => state with { NightMode = ParseBoolean(value) }),
         new(nameof(SoundbarState.SoundField), ["sound_setting.sound_field"],
+            state => state.SoundField,
             (state, value) => state with { SoundField = ParseBoolean(value) }),
         new(nameof(SoundbarState.VoiceMode), ["sound_setting.voice_mode"],
+            state => state.VoiceMode,
             (state, value) => state with { VoiceMode = ParseBoolean(value) }),
         new(nameof(SoundbarState.Bass), ["sound_setting.volume.bass"],
+            state => state.Bass,
             (state, value) => NormalizeBass(value) is { } bass ? state with { Bass = bass } : null),
         new(nameof(SoundbarState.RearLevel), ["sound_setting.volume.rear"],
+            state => state.RearLevel,
             (state, value) => int.TryParse(value.ToString(), out var rear) ? state with { RearLevel = rear } : null),
         new(nameof(SoundbarState.Function), ["playback_control.function"],
+            state => state.Function,
             (state, value) => NormalizeFunction(value) is { } function ? state with { Function = function } : null)
     ];
 
@@ -113,6 +166,12 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
     private SonyCredentials? _renewalBackoffCredentials;
     private long? _renewalBackoffStarted;
     private TimeSpan _renewalRetryDelay = FirstRenewalRetryDelay;
+    private bool _renewalFailedOffline;
+    private long _renewalBackoffNetworkChanges;
+
+    // Completed and replaced by CheckConnection, which ends whatever wait is running.
+    private TaskCompletionSource _wake = NewWake();
+    private long _networkChanges;
 
     private readonly Channel<QueuedCommand> _cmdChannel = Channel.CreateUnbounded<QueuedCommand>(
         new UnboundedChannelOptions
@@ -126,6 +185,7 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
     private long _activeConnectionGeneration;
     private long _stateRevision;
     private readonly Dictionary<string, long> _fieldRevisions = new();
+    private readonly Dictionary<string, OwnWrites> _ownWrites = new(StringComparer.Ordinal);
 
     // Subscribers are invoked outside _stateLock, so two threads that mutate different
     // fields can otherwise deliver an older snapshot after a newer one. Every published
@@ -241,18 +301,35 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
             return true;
         }
 
+        // The backoff spares Sony's cloud while it is in trouble. A renewal that failed for lack of a
+        // network says nothing about Sony: waiting it out left the soundbar disconnected for a
+        // minute and a half after a wake, with the network back within seconds.
+        if (_renewalFailedOffline && Volatile.Read(ref _networkChanges) != _renewalBackoffNetworkChanges)
+        {
+            Log("[Credential renewal] The last renewal failed without a network, which has changed since; trying again.", DiagnosticLevel.Critical);
+            ResetRenewalBackoff();
+            return true;
+        }
+
         return _timeProvider.GetElapsedTime(started) >= _renewalRetryDelay;
     }
 
-    private void StartRenewalBackoff(SonyCredentials failed)
+    private void StartRenewalBackoff(SonyCredentials failed, bool reachedSony)
     {
-        if (_renewalBackoffStarted.HasValue)
-            _renewalRetryDelay = _renewalRetryDelay * 2 > LongestRenewalRetryDelay
-                ? LongestRenewalRetryDelay
-                : _renewalRetryDelay * 2;
+        var (first, longest) = reachedSony
+            ? (FirstRenewalRetryDelay, LongestRenewalRetryDelay)
+            : (FirstOfflineRenewalRetryDelay, FirstRenewalRetryDelay);
+        var repeated = _renewalBackoffStarted.HasValue && _renewalFailedOffline == !reachedSony;
+        _renewalRetryDelay = !repeated ? first
+            : _renewalRetryDelay * 2 > longest ? longest
+            : _renewalRetryDelay * 2;
         _renewalBackoffCredentials = failed;
         _renewalBackoffStarted = _timeProvider.GetTimestamp();
-        Log($"[Credential renewal] The next renewal waits {_renewalRetryDelay.TotalMinutes:0} minute(s).", DiagnosticLevel.Critical);
+        _renewalFailedOffline = !reachedSony;
+        Log(reachedSony
+            ? $"[Credential renewal] The next renewal waits {_renewalRetryDelay.TotalMinutes:0} minute(s)."
+            : $"[Credential renewal] Sony could not be reached; the next renewal waits {_renewalRetryDelay.TotalSeconds:0} seconds or for a network change.",
+            DiagnosticLevel.Critical);
     }
 
     private void ResetRenewalBackoff()
@@ -260,6 +337,78 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
         _renewalBackoffCredentials = null;
         _renewalBackoffStarted = null;
         _renewalRetryDelay = FirstRenewalRetryDelay;
+        _renewalFailedOffline = false;
+    }
+
+    /// <summary>
+    /// Renews the credentials, noting the network they were renewed on: a change while the renewal
+    /// runs must count as one that came after it.
+    /// </summary>
+    private Task<CredentialRenewalResult> RenewAsync(
+        SonyCredentialLifecycle lifecycle,
+        SonyCredentials credentials,
+        CancellationToken ct)
+    {
+        _renewalBackoffNetworkChanges = Volatile.Read(ref _networkChanges);
+        return lifecycle.RefreshAsync(credentials, ct);
+    }
+
+    private static TaskCompletionSource NewWake() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>
+    /// Looks at the connection now instead of at the next retry or keepalive: a disconnected engine
+    /// tries to connect at once, and after a network change a connected one makes sure it still is.
+    /// </summary>
+    public void CheckConnection(ConnectionCheckReason reason)
+    {
+        if (Volatile.Read(ref _disposeRequested) != 0) return;
+        if (reason == ConnectionCheckReason.NetworkChanged)
+            Interlocked.Increment(ref _networkChanges);
+        else if (CurrentState.Connected)
+            return;
+
+        Interlocked.Exchange(ref _wake, NewWake()).TrySetResult();
+    }
+
+    /// <summary>
+    /// Waits for <paramref name="delay"/>, or until <paramref name="wake"/> completes. Take the wake
+    /// task before the work that precedes the wait, so a check asked for meanwhile is not lost.
+    /// </summary>
+    /// <returns>True when <see cref="CheckConnection"/> cut the wait short.</returns>
+    private async Task<bool> DelayOrWakeAsync(TimeSpan delay, Task wake, CancellationToken ct)
+    {
+        using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var delayTask = _delayAsync(delay, delayCts.Token);
+        if (await Task.WhenAny(delayTask, wake) == delayTask)
+        {
+            await delayTask;
+            return false;
+        }
+
+        delayCts.Cancel();
+        try
+        {
+            await delayTask;
+        }
+        catch (OperationCanceledException)
+        {
+        }
+
+        ct.ThrowIfCancellationRequested();
+        return true;
+    }
+
+    /// <summary>True when the attempt failed because this PC has no network at all.</summary>
+    private static bool IsNetworkMissing(Exception? error)
+    {
+        if (error is RpcException rpc) error = rpc.Status.DebugException ?? rpc.InnerException;
+        for (; error != null; error = error.InnerException)
+        {
+            if (error is SocketException { SocketErrorCode: SocketError.NetworkUnreachable or SocketError.NetworkDown })
+                return true;
+        }
+
+        return false;
     }
 
     internal static string DescribeFailure(Exception error)
@@ -275,7 +424,7 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
         {
             causes.Add(cause switch
             {
-                System.Net.Sockets.SocketException socket => $"{cause.GetType().Name}({socket.SocketErrorCode})",
+                SocketException socket => $"{cause.GetType().Name}({socket.SocketErrorCode})",
                 System.Net.Http.HttpRequestException request => $"{cause.GetType().Name}({request.HttpRequestError})",
                 System.Net.Http.HttpProtocolException protocol => $"{cause.GetType().Name}({protocol.ErrorCode})",
                 _ => cause.GetType().Name
@@ -339,12 +488,12 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
             case CredentialRenewalStatus.TransientFailure:
                 authRequired = false;
                 Log("Sony credential renewal is temporarily unavailable; retrying without requiring sign-in.", DiagnosticLevel.Info);
-                StartRenewalBackoff(credentials);
+                StartRenewalBackoff(credentials, renewal.ReachedSony);
                 return !authenticatedHandshakeRejected;
             default:
                 authRequired = false;
                 Log("Sony credential renewal failed; retrying without requiring sign-in.", DiagnosticLevel.Critical);
-                StartRenewalBackoff(credentials);
+                StartRenewalBackoff(credentials, renewal.ReachedSony);
                 return !authenticatedHandshakeRejected;
         }
     }
@@ -379,7 +528,7 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
 
     private async Task WorkerLoopCoreAsync()
     {
-        int backoffSec = 5;
+        var backoffSec = FirstReconnectDelaySeconds;
 
         // Sticky across retry attempts once a handshake proves auth is required;
         // cleared by replacement credentials or a successful authenticated handshake.
@@ -387,6 +536,7 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
 
         while (!_cts.Token.IsCancellationRequested)
         {
+            var wake = Volatile.Read(ref _wake).Task;
             string host = _configuredHost ?? string.Empty;
             int port = _configuredPort;
             // A static host skips discovery, so there is no advertised name to show; use
@@ -424,12 +574,12 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
 
             if (string.IsNullOrEmpty(host))
             {
-                await _delayAsync(TimeSpan.FromSeconds(backoffSec), _cts.Token);
-                backoffSec = Math.Min(backoffSec * 2, 60);
+                backoffSec = await WaitForRetryAsync(backoffSec, wake);
                 continue;
             }
 
             var sessionEstablished = false;
+            var networkMissing = false;
 
             IBraviaClient? client = null;
             using var connectionCts = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
@@ -484,7 +634,7 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
                     && !ReferenceEquals(credentials, _proactiveRenewalSuppressedCredentials))
                 {
                     Log("[Credential renewal] Trigger=proactive; local credentials nearing expiry; refreshing before authenticated connect.", DiagnosticLevel.Critical);
-                    var renewal = await _credentialLifecycle.RefreshAsync(credentials, connectionCts.Token);
+                    var renewal = await RenewAsync(_credentialLifecycle, credentials, connectionCts.Token);
                     preflightRenewalStatus = renewal.Status;
                     readyToConnect = TryUseRenewalResult(
                         renewal,
@@ -580,7 +730,7 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
                         }
 
                         Log("[Credential renewal] Trigger=reactive; authenticated handshake rejected; attempting one credential refresh.", DiagnosticLevel.Critical);
-                        var renewal = await _credentialLifecycle.RefreshAsync(credentials, connectionCts.Token);
+                        var renewal = await RenewAsync(_credentialLifecycle, credentials, connectionCts.Token);
                         if (!TryUseRenewalResult(
                                 renewal,
                                 ref credentials,
@@ -634,7 +784,8 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
                         RecordSoundbarNetwork(host);
                     }
 
-                    ActivateConnection(connectionGeneration, deviceName);
+                    var connectedAt = _timeProvider.GetTimestamp();
+                    ActivateConnection(connectionGeneration);
 
                     var notifyStream = new NotifyStreamGate();
                     var notifyTask = NotifyLoopAsync(client, connectionGeneration, notifyStream, connectionCts.Token);
@@ -666,8 +817,14 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
                     if (await Task.WhenAny(initialSnapshotTask, connectionEnded) == initialSnapshotTask
                         && await initialSnapshotTask)
                     {
-                        backoffSec = 5;
                         await connectionEnded;
+                        // A connection that held for a while is worth trying again almost at once;
+                        // one that the soundbar drops right away keeps the full delay.
+                        backoffSec = _timeProvider.GetElapsedTime(connectedAt) >= SettledConnection
+                            ? QuickReconnectDelaySeconds
+                            : FirstReconnectDelaySeconds;
+                        // Checks asked for while it was connected do not concern the next retry.
+                        wake = Volatile.Read(ref _wake).Task;
                     }
                 }
             }
@@ -677,11 +834,14 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
             }
             catch (Exception ex)
             {
+                networkMissing = IsNetworkMissing(ex);
                 Log($"Connection/Stream error: {DescribeFailure(ex)}", DiagnosticLevel.Critical);
             }
             finally
             {
-                if (reusingLastDiscovery && !sessionEstablished)
+                // While this PC has no network, the failure says nothing about the soundbar's
+                // address; forgetting it cost a five-second search after every wake.
+                if (reusingLastDiscovery && !sessionEstablished && !networkMissing)
                     _lastDiscovered = null;
 
                 try
@@ -718,11 +878,18 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
             }
 
             if (!_cts.Token.IsCancellationRequested)
-            {
-                await _delayAsync(TimeSpan.FromSeconds(backoffSec), _cts.Token);
-                backoffSec = Math.Min(backoffSec * 2, 60);
-            }
+                backoffSec = await WaitForRetryAsync(backoffSec, wake);
         }
+    }
+
+    /// <returns>The backoff for the retry after this one: doubled, or short again after a wake.</returns>
+    private async Task<int> WaitForRetryAsync(int backoffSec, Task wake)
+    {
+        if (!await DelayOrWakeAsync(TimeSpan.FromSeconds(backoffSec), wake, _cts.Token))
+            return Math.Clamp(backoffSec * 2, FirstReconnectDelaySeconds, LongestReconnectDelaySeconds);
+
+        Log("Connection check requested; retrying now.", DiagnosticLevel.Verbose);
+        return FirstReconnectDelaySeconds;
     }
 
     private void RecordSoundbarNetwork(string host)
@@ -751,6 +918,10 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
 
     internal int ActiveCommandDrainReaders => Volatile.Read(ref _activeCommandDrainReaders);
     internal int MaxConcurrentCommandDrainReaders => Volatile.Read(ref _maxConcurrentCommandDrainReaders);
+    internal int UnansweredCommands
+    {
+        get { lock (_stateLock) return _ownWrites.Values.Sum(writes => writes.Unanswered); }
+    }
     internal long ActiveConnectionGeneration
     {
         get { lock (_stateLock) return _activeConnectionGeneration; }
@@ -775,12 +946,8 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
                     await foreach (var msgBytes in client.ReadNotificationsAsync(stream.Token))
                     {
                         stream.Token.ThrowIfCancellationRequested();
-                        var (path, value) = NotifyParser.ParseNotifyMessage(msgBytes);
-
-                        if (!string.IsNullOrEmpty(path))
-                        {
+                        foreach (var (path, value) in NotifyParser.ParseNotifyEntries(msgBytes))
                             ApplyDeltaForConnection(connectionGeneration, path, value);
-                        }
                     }
 
                     return;
@@ -865,29 +1032,17 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
         }
     }
 
-    private void ActivateConnection(long connectionGeneration, string deviceName)
+    // Nothing is known about the soundbar yet, so nothing is published: this used to announce
+    // Connected with volume 0 in standby, which the flyout and the tray showed until the first
+    // snapshot arrived. That snapshot makes the connection visible and opens it for commands.
+    private void ActivateConnection(long connectionGeneration)
     {
-        SoundbarState? connectedState = null;
-        var sequence = 0L;
-
         lock (_stateLock)
         {
             _activeConnectionGeneration = connectionGeneration;
             _fieldRevisions.Clear();
+            _ownWrites.Clear();
             _stateRevision++;
-
-            var next = _currentState with { Connected = true, DeviceName = deviceName, AuthRequired = false, DeviceAssociationRequired = false };
-            if (next != _currentState)
-            {
-                _currentState = next;
-                connectedState = next;
-                sequence = ++_publishSequence;
-            }
-        }
-
-        if (connectedState != null)
-        {
-            PublishState(connectedState, sequence);
         }
     }
 
@@ -908,6 +1063,7 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
 
             _activeConnectionGeneration = 0;
             _fieldRevisions.Clear();
+            _ownWrites.Clear();
             _stateRevision++;
 
             var disconnected = SoundbarState.Disconnected with
@@ -1004,6 +1160,7 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
                             && next.Generation == connectionGeneration
                             && next.Path == path)
                         {
+                            CommandFinished(cmd, CommandResult.Superseded);
                             _cmdChannel.Reader.TryRead(out cmd);
                             value = cmd.Value;
                         }
@@ -1012,6 +1169,7 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
                     if (ct.IsCancellationRequested || !IsConnectionActive(connectionGeneration))
                         break;
 
+                    CommandSent(cmd);
                     try
                     {
                         bool succeeded;
@@ -1033,6 +1191,7 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
                             return;
                         }
 
+                        CommandFinished(cmd, succeeded ? CommandResult.Accepted : CommandResult.Refused);
                         if (!succeeded)
                         {
                             Log($"Command '{path}' was rejected by the device.", DiagnosticLevel.Info);
@@ -1048,12 +1207,14 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
                     {
                         // How the soundbar answers a control this model lacks, such as the rear level
                         // without rear speakers or an input it does not have.
+                        CommandFinished(cmd, CommandResult.Refused);
                         Log($"Command '{path}' was rejected by the device ({ex.StatusCode}).", DiagnosticLevel.Info);
                         if (!await RestoreDeviceStateAsync(client, deviceName, connectionGeneration, ct))
                             return;
                     }
                     catch (Exception ex)
                     {
+                        CommandFinished(cmd, CommandResult.Refused);
                         Log($"Command '{path}' exec error: {DescribeFailure(ex)}", DiagnosticLevel.Critical);
                         if (!await RestoreDeviceStateAsync(client, deviceName, connectionGeneration, ct))
                             return;
@@ -1071,6 +1232,73 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
             }
         }
     }
+
+    private void CommandSent(QueuedCommand command)
+    {
+        lock (_stateLock)
+        {
+            if (_activeConnectionGeneration != command.Generation) return;
+
+            var now = _timeProvider.GetTimestamp();
+            foreach (var change in command.Changes)
+                _ownWrites[change.Field].Sent.Add((change.Value, now));
+        }
+    }
+
+    private void CommandFinished(QueuedCommand command, CommandResult result)
+    {
+        lock (_stateLock)
+        {
+            if (_activeConnectionGeneration != command.Generation) return;
+
+            foreach (var change in command.Changes)
+            {
+                var writes = _ownWrites[change.Field];
+                writes.Unanswered--;
+                if (result == CommandResult.Accepted)
+                {
+                    writes.AcceptedAt = _timeProvider.GetTimestamp();
+                }
+                else if (result == CommandResult.Refused)
+                {
+                    // The soundbar reports no change it refused, and its own value is wanted back.
+                    writes.AcceptedAt = null;
+                    var refused = writes.Sent.FindLastIndex(sent => Equals(sent.Value, change.Value));
+                    if (refused >= 0) writes.Sent.RemoveAt(refused);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// True when a report is one of this app's own commands coming back after a newer one was made.
+    /// Taking it for news moved the slider back and lost the wheel steps made in the meantime.
+    /// </summary>
+    /// <remarks>
+    /// The soundbar reports changes in the order it made them, so the oldest unreported value that
+    /// matches is the one being reported. A change made elsewhere matches none, and is news.
+    /// </remarks>
+    private bool IsSupersededEchoLocked(string field, object value)
+    {
+        if (!_ownWrites.TryGetValue(field, out var writes)) return false;
+
+        writes.Sent.RemoveAll(sent => _timeProvider.GetElapsedTime(sent.SentAt) > SettleWindow);
+        var echo = writes.Sent.FindIndex(sent => Equals(sent.Value, value));
+        if (echo < 0) return false;
+
+        var newerSent = echo < writes.Sent.Count - 1;
+        writes.Sent.RemoveRange(0, echo + 1);
+        return newerSent || (writes.Unanswered > 0 && !Equals(writes.Newest, value));
+    }
+
+    /// <summary>
+    /// True while a value read from the soundbar may be from before a command of this app: one that
+    /// it has not answered, or accepted only just now and may still be carrying out.
+    /// </summary>
+    private bool IsSettlingLocked(string field) =>
+        _ownWrites.TryGetValue(field, out var writes)
+        && (writes.Unanswered > 0
+            || (writes.AcceptedAt is { } acceptedAt && _timeProvider.GetElapsedTime(acceptedAt) < SettleWindow));
 
     // A command that fails leaves its optimistic change on screen. It used to end the connection
     // (Disconnected, a backoff, a new handshake) every time, also when the soundbar merely lacked the
@@ -1130,7 +1358,7 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
         {
             try
             {
-                await _delayAsync(TimeSpan.FromSeconds(25), ct);
+                await DelayOrWakeAsync(TimeSpan.FromSeconds(25), Volatile.Read(ref _wake).Task, ct);
                 ct.ThrowIfCancellationRequested();
 
                 var credentials = CurrentCredentials;
@@ -1226,7 +1454,7 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
         CancellationToken ct)
     {
         Log("[Credential renewal] Trigger=proactive; local credentials nearing expiry; renewing on the open connection.", DiagnosticLevel.Critical);
-        var renewal = await lifecycle.RefreshAsync(credentials, ct);
+        var renewal = await RenewAsync(lifecycle, credentials, ct);
         var renewed = credentials;
         var authRequired = false;
 
@@ -1302,12 +1530,18 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
                 return;
 
             var cur = _currentState;
-            var next = cur with { Connected = true, DeviceName = deviceName };
+            var next = cur with
+            {
+                Connected = true,
+                DeviceName = deviceName,
+                AuthRequired = false,
+                DeviceAssociationRequired = false
+            };
             var appliedFields = new List<string>();
 
             bool CanApply(string field) => baselineRevision == long.MaxValue
-                || !_fieldRevisions.TryGetValue(field, out var revision)
-                || revision <= baselineRevision;
+                || ((!_fieldRevisions.TryGetValue(field, out var revision) || revision <= baselineRevision)
+                    && !IsSettlingLocked(field));
 
             foreach (var field in StateFields)
             {
@@ -1408,6 +1642,7 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
                 && StateFieldsByPath.TryGetValue(path, out var field)
                 && field.Apply(cur, value) is { } applied)
             {
+                if (IsSupersededEchoLocked(field.Name, field.Read(applied))) return;
                 next = applied;
                 updatedFields.Add(field.Name);
             }
@@ -1420,8 +1655,12 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
             if (next != cur)
             {
                 _currentState = next;
-                stateToPublish = next;
-                sequence = ++_publishSequence;
+                // Before the first snapshot the rest of the state is still unknown; it publishes both.
+                if (next.Connected || connectionGeneration == null)
+                {
+                    stateToPublish = next;
+                    sequence = ++_publishSequence;
+                }
             }
         }
 
@@ -1507,9 +1746,23 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
             "volume",
             state => !state.Power || state.Volume == volume
                 ? null
-                : (state with { Volume = volume, Mute = false }, volume),
-            nameof(SoundbarState.Volume),
-            nameof(SoundbarState.Mute)));
+                : (state with { Volume = volume, Mute = false }, volume)));
+    }
+
+    /// <summary>
+    /// Moves the volume from where it is now, so steps made faster than the soundbar answers add up.
+    /// </summary>
+    public Task<bool> StepVolumeAsync(int steps)
+    {
+        return Task.FromResult(TryQueueCommand(
+            "volume",
+            state =>
+            {
+                var volume = Math.Clamp(state.Volume + steps, 0, 100);
+                return !state.Power || volume == state.Volume
+                    ? null
+                    : (state with { Volume = volume, Mute = false }, volume);
+            }));
     }
 
     public Task<bool> SetBassAsync(string level)
@@ -1522,8 +1775,7 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
             "sound_setting.volume.bass",
             state => !state.Power || state.Bass == level
                 ? null
-                : (state with { Bass = level }, level),
-            nameof(SoundbarState.Bass)));
+                : (state with { Bass = level }, level)));
     }
 
     public Task<bool> SetFunctionAsync(string function)
@@ -1534,8 +1786,7 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
             "playback_control.function",
             state => !state.Power || state.Function == function
                 ? null
-                : (state with { Function = function }, function),
-            nameof(SoundbarState.Function)));
+                : (state with { Function = function }, function)));
     }
 
     public Task<bool> SetRearLevelAsync(int level)
@@ -1548,8 +1799,7 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
             "sound_setting.volume.rear",
             state => !state.Power || state.RearLevel == level
                 ? null
-                : (state with { RearLevel = level }, level),
-            nameof(SoundbarState.RearLevel)));
+                : (state with { RearLevel = level }, level)));
     }
 
     public Task<bool> ToggleMuteAsync()
@@ -1558,8 +1808,7 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
             "mute",
             state => !state.Power
                 ? null
-                : (state with { Mute = !state.Mute }, (object)!state.Mute),
-            nameof(SoundbarState.Mute)));
+                : (state with { Mute = !state.Mute }, (object)!state.Mute)));
     }
 
     public Task<bool> ToggleNightModeAsync()
@@ -1568,8 +1817,7 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
             "sound_setting.night_mode",
             state => !state.Power
                 ? null
-                : (state with { NightMode = !state.NightMode }, (object)!state.NightMode),
-            nameof(SoundbarState.NightMode)));
+                : (state with { NightMode = !state.NightMode }, (object)!state.NightMode)));
     }
 
     public Task<bool> ToggleSoundFieldAsync()
@@ -1578,8 +1826,7 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
             "sound_setting.sound_field",
             state => !state.Power
                 ? null
-                : (state with { SoundField = !state.SoundField }, (object)!state.SoundField),
-            nameof(SoundbarState.SoundField)));
+                : (state with { SoundField = !state.SoundField }, (object)!state.SoundField)));
     }
 
     public Task<bool> ToggleVoiceModeAsync()
@@ -1588,8 +1835,7 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
             "sound_setting.voice_mode",
             state => !state.Power
                 ? null
-                : (state with { VoiceMode = !state.VoiceMode }, (object)!state.VoiceMode),
-            nameof(SoundbarState.VoiceMode)));
+                : (state with { VoiceMode = !state.VoiceMode }, (object)!state.VoiceMode)));
     }
 
     public Task<bool> TogglePowerAsync()
@@ -1600,15 +1846,12 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
             {
                 var target = !state.Power;
                 return (state with { Power = target, Mute = target ? false : state.Mute }, (object)target);
-            },
-            nameof(SoundbarState.Power),
-            nameof(SoundbarState.Mute)));
+            }));
     }
 
     private bool TryQueueCommand(
         string path,
-        Func<SoundbarState, (SoundbarState State, object Value)?> transition,
-        params string[] updatedFields)
+        Func<SoundbarState, (SoundbarState State, object Value)?> transition)
     {
         SoundbarState? stateToPublish;
         long sequence;
@@ -1620,20 +1863,27 @@ public sealed class BraviaEngine : IDisposable, IAsyncDisposable
                 || !_currentState.Connected)
                 return false;
 
-            var transitionResult = transition(_currentState);
-            if (transitionResult == null || transitionResult.Value.State == _currentState)
+            if (transition(_currentState) is not { } result || result.State == _currentState)
                 return false;
 
-            var command = new QueuedCommand(
-                _activeConnectionGeneration,
-                path,
-                transitionResult.Value.Value);
+            var changes = StateFields
+                .Where(field => !Equals(field.Read(result.State), field.Read(_currentState)))
+                .Select(field => new FieldChange(field.Name, field.Read(result.State)))
+                .ToArray();
 
-            if (!_cmdChannel.Writer.TryWrite(command))
+            if (!_cmdChannel.Writer.TryWrite(new(_activeConnectionGeneration, path, result.Value, changes)))
                 return false;
 
-            _currentState = transitionResult.Value.State;
-            MarkFieldsLocked(updatedFields);
+            foreach (var change in changes)
+            {
+                if (!_ownWrites.TryGetValue(change.Field, out var writes))
+                    _ownWrites[change.Field] = writes = new OwnWrites();
+                writes.Unanswered++;
+                writes.Newest = change.Value;
+            }
+
+            _currentState = result.State;
+            MarkFieldsLocked(changes.Select(change => change.Field));
             stateToPublish = _currentState;
             sequence = ++_publishSequence;
         }

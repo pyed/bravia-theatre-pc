@@ -1,11 +1,11 @@
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using BraviaTheatre.Core.Engine;
+using BraviaTheatre.UI.Controls;
 using BraviaTheatre.UI.Models;
 using BraviaTheatre.UI.Services;
 
@@ -15,21 +15,25 @@ public partial class SettingsWindow : Window
 {
     private readonly AppSettings _settings;
     private readonly Action _onReAuth;
+    private readonly Action<bool> _pauseShortcuts;
     private readonly bool _startsThisCopy;
 
     public event Action<AppSettings>? SettingsSaved;
 
-    public SettingsWindow(AppSettings settings, Action onReAuth)
+    public SettingsWindow(AppSettings settings, Action onReAuth, Action<bool> pauseShortcuts)
     {
         InitializeComponent();
         WindowBackdropService.Attach(this, WindowBackdropKind.MainWindow);
         _settings = settings;
         _onReAuth = onReAuth;
+        _pauseShortcuts = pauseShortcuts;
 
         var ver = typeof(App).Assembly.GetName().Version;
-        TxtAppVersion.Text = ver == null
-            ? "BRAVIA Theatre PC"
-            : $"BRAVIA Theatre PC v{ver.Major}.{ver.Minor}.{ver.Build}";
+        if (ver != null)
+        {
+            Pages.Tag = $"Version {ver.Major}.{ver.Minor}.{ver.Build}";
+            RowAbout.Header = $"BRAVIA Theatre PC {ver.Major}.{ver.Minor}.{ver.Build}";
+        }
 
         var (runEntry, registeredPath) = AutoStartService.InspectRunEntry();
         _startsThisCopy = runEntry == RunEntryState.ThisCopy;
@@ -40,14 +44,12 @@ public partial class SettingsWindow : Window
             TxtAutoStartOtherCopy.Visibility = Visibility.Visible;
         }
         ChkShowRearSpeaker.IsChecked = _settings.ShowRearSpeaker;
+        ChkTrayWheelVolume.IsChecked = _settings.TrayWheelVolume;
+        ChkShowOnScreenDisplay.IsChecked = _settings.ShowOnScreenDisplay;
+        ChkAnnounceFormat.IsChecked = _settings.AnnounceFormat;
         ChkEnableGlobalHotkeys.IsChecked = _settings.EnableGlobalHotkeys;
 
-        TxtHotkeyVolUp.Text = _settings.HotkeyVolumeUp;
-        TxtHotkeyVolDown.Text = _settings.HotkeyVolumeDown;
-        TxtHotkeyMute.Text = _settings.HotkeyMute;
-        TxtHotkeySoundField.Text = _settings.HotkeySoundField;
-        TxtHotkeyVoiceMode.Text = _settings.HotkeyVoiceMode;
-        TxtHotkeyNightMode.Text = _settings.HotkeyNightMode;
+        ShowShortcuts(_settings);
         TxtStaticHost.Text = _settings.StaticHost ?? "";
         TxtStaticPort.Text = _settings.StaticPort.ToString();
 
@@ -62,56 +64,30 @@ public partial class SettingsWindow : Window
         }
         if (CboLogLevel.SelectedItem == null) CboLogLevel.SelectedIndex = 0;
 
-        TxtLogPath.Text = DailyLogFile.GetPath(App.GetAppDataDir(), DateTime.Now);
+        RowLogFiles.ToolTip = DailyLogFile.GetPath(App.GetAppDataDir(), DateTime.Now);
     }
 
-    private void HotkeyBox_PreviewKeyDown(object sender, KeyEventArgs e)
+    protected override void OnClosed(EventArgs e)
     {
-        if (sender is not TextBox box) return;
-
-        Key key = (e.Key == Key.System ? e.SystemKey : e.Key);
-
-        if (key is Key.Tab or Key.Escape) return;
-        e.Handled = true;
-
-        if (key is Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt or Key.LeftShift or Key.RightShift or Key.LWin or Key.RWin)
-            return;
-
-        if (key is Key.Back or Key.Delete or Key.Escape)
-        {
-            box.Text = "";
-            return;
-        }
-
-        var modifiers = new List<string>();
-        if ((Keyboard.Modifiers & ModifierKeys.Control) != 0) modifiers.Add("Ctrl");
-        if ((Keyboard.Modifiers & ModifierKeys.Alt) != 0) modifiers.Add("Alt");
-        if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0) modifiers.Add("Shift");
-        if ((Keyboard.Modifiers & ModifierKeys.Windows) != 0) modifiers.Add("Win");
-
-        if (modifiers.Count == 0)
-        {
-            modifiers.Add("Ctrl");
-            modifiers.Add("Alt");
-        }
-
-        string keyStr = key.ToString();
-        if (keyStr.Length == 2 && keyStr[0] == 'D' && char.IsAsciiDigit(keyStr[1]))
-            keyStr = keyStr[1].ToString();
-
-        modifiers.Add(keyStr);
-        box.Text = string.Join(" + ", modifiers);
+        _pauseShortcuts(false);
+        base.OnClosed(e);
     }
 
-    private void BtnResetHotkeys_Click(object sender, RoutedEventArgs e)
+    // Windows would carry out a shortcut that is in use instead of handing its keys to the box.
+    private void ShortcutsCard_KeyboardFocusChanged(object sender, KeyboardFocusChangedEventArgs e) =>
+        _pauseShortcuts(e.NewFocus is ShortcutBox);
+
+    private void ShowShortcuts(AppSettings settings)
     {
-        TxtHotkeyVolUp.Text = "Ctrl + Alt + Up";
-        TxtHotkeyVolDown.Text = "Ctrl + Alt + Down";
-        TxtHotkeyMute.Text = "Ctrl + Shift + M";
-        TxtHotkeySoundField.Text = "Ctrl + Alt + S";
-        TxtHotkeyVoiceMode.Text = "Ctrl + Alt + V";
-        TxtHotkeyNightMode.Text = "Ctrl + Alt + N";
+        BoxVolumeUp.Shortcut = settings.HotkeyVolumeUp;
+        BoxVolumeDown.Shortcut = settings.HotkeyVolumeDown;
+        BoxMute.Shortcut = settings.HotkeyMute;
+        BoxNightMode.Shortcut = settings.HotkeyNightMode;
+        BoxSoundField.Shortcut = settings.HotkeySoundField;
+        BoxVoiceMode.Shortcut = settings.HotkeyVoiceMode;
     }
+
+    private void BtnResetHotkeys_Click(object sender, RoutedEventArgs e) => ShowShortcuts(new AppSettings());
 
     private void BtnOpenLogFolder_Click(object sender, RoutedEventArgs e)
     {
@@ -140,13 +116,35 @@ public partial class SettingsWindow : Window
         }
     }
 
+    /// <summary>The settings with what the window shows now; the host and port have been checked before.</summary>
+    internal AppSettings ReadControls(string staticHost, int port)
+    {
+        var updated = _settings.Copy();
+        updated.ShowRearSpeaker = ChkShowRearSpeaker.IsChecked == true;
+        updated.TrayWheelVolume = ChkTrayWheelVolume.IsChecked == true;
+        updated.ShowOnScreenDisplay = ChkShowOnScreenDisplay.IsChecked == true;
+        updated.AnnounceFormat = ChkAnnounceFormat.IsChecked == true;
+        updated.EnableGlobalHotkeys = ChkEnableGlobalHotkeys.IsChecked == true;
+        updated.HotkeyVolumeUp = BoxVolumeUp.Shortcut;
+        updated.HotkeyVolumeDown = BoxVolumeDown.Shortcut;
+        updated.HotkeyMute = BoxMute.Shortcut;
+        updated.HotkeyNightMode = BoxNightMode.Shortcut;
+        updated.HotkeySoundField = BoxSoundField.Shortcut;
+        updated.HotkeyVoiceMode = BoxVoiceMode.Shortcut;
+        updated.StaticHost = staticHost;
+        updated.StaticPort = port;
+        if ((CboLogLevel.SelectedItem as ComboBoxItem)?.Tag is string logLevel)
+            updated.LogLevel = logLevel;
+        return updated;
+    }
+
     private void BtnSave_Click(object sender, RoutedEventArgs e)
     {
         if (!int.TryParse(TxtStaticPort.Text.Trim(), out var port) || port is < 1 or > 65535)
         {
             MessageBox.Show(this, "Connection port must be a number between 1 and 65535.", "Invalid Settings",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
-            TxtStaticPort.Focus();
+            GoTo(PageConnection, TxtStaticPort);
             return;
         }
 
@@ -156,7 +154,7 @@ public partial class SettingsWindow : Window
             MessageBox.Show(this,
                 "Enter only the soundbar's IP address or host name, for example 192.168.1.50, without http:// or a port. Leave it empty to find the soundbar automatically.",
                 "Invalid Settings", MessageBoxButton.OK, MessageBoxImage.Warning);
-            TxtStaticHost.Focus();
+            GoTo(PageConnection, TxtStaticHost);
             return;
         }
 
@@ -171,32 +169,17 @@ public partial class SettingsWindow : Window
             MessageBox.Show(this,
                 "BRAVIA Theatre PC is running from a temporary folder, for example straight from the downloaded zip. Extract the zip to a permanent folder and start it from there, then turn on Start with Windows.",
                 "Could Not Save Startup Setting", MessageBoxButton.OK, MessageBoxImage.Warning);
-            ChkStartWithWindows.Focus();
+            GoTo(PageGeneral, ChkStartWithWindows);
             return;
         }
 
-        var updated = _settings.Copy();
-        updated.ShowRearSpeaker = ChkShowRearSpeaker.IsChecked ?? false;
-        updated.EnableGlobalHotkeys = ChkEnableGlobalHotkeys.IsChecked ?? true;
-        updated.HotkeyVolumeUp = TxtHotkeyVolUp.Text.Trim();
-        updated.HotkeyVolumeDown = TxtHotkeyVolDown.Text.Trim();
-        updated.HotkeyMute = TxtHotkeyMute.Text.Trim();
-        updated.HotkeySoundField = TxtHotkeySoundField.Text.Trim();
-        updated.HotkeyVoiceMode = TxtHotkeyVoiceMode.Text.Trim();
-        updated.HotkeyNightMode = TxtHotkeyNightMode.Text.Trim();
-        updated.StaticHost = staticHost;
-        updated.StaticPort = port;
-
-        if (CboLogLevel.SelectedItem is ComboBoxItem selectedItem && selectedItem.Tag != null)
-        {
-            updated.LogLevel = selectedItem.Tag.ToString()!;
-        }
-
+        var updated = ReadControls(staticHost, port);
         var validation = GlobalHotkeyService.ValidateSettings(updated);
         if (!validation.Success)
         {
             MessageBox.Show(this, validation.Message, "Invalid Global Hotkeys",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
+            Pages.SelectedItem = PageShortcuts;
             return;
         }
 
@@ -220,6 +203,14 @@ public partial class SettingsWindow : Window
         Close();
     }
 
+    // The field in question can be on a page that is not open.
+    private void GoTo(TabItem page, UIElement field)
+    {
+        Pages.SelectedItem = page;
+        UpdateLayout();
+        field.Focus();
+    }
+
     private void BtnCancel_Click(object sender, RoutedEventArgs e)
     {
         Close();
@@ -239,5 +230,4 @@ public partial class SettingsWindow : Window
         }
         catch { }
     }
-
 }

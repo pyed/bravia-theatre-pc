@@ -1,6 +1,5 @@
 using System;
 using System.ComponentModel;
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
@@ -13,6 +12,7 @@ using System.Windows.Shapes;
 using System.Windows.Threading;
 using BraviaTheatre.Core.Engine;
 using BraviaTheatre.Core.Models;
+using BraviaTheatre.UI.Controls;
 using BraviaTheatre.UI.Models;
 using BraviaTheatre.UI.Services;
 using static BraviaTheatre.UI.Services.NativeMethods;
@@ -21,33 +21,49 @@ namespace BraviaTheatre.UI.Views;
 
 public partial class FlyoutWindow : Window
 {
+    private const int DwmwaCloak = 13;
+    private const int FramesUntilDrawn = 2;
+    private const double FormatGlowStrength = 0.3;
+    private static readonly TimeSpan OpenDuration = TimeSpan.FromMilliseconds(220);
+    private static readonly TimeSpan CloseDuration = TimeSpan.FromMilliseconds(120);
+    private static readonly TimeSpan SearchHintDelay = TimeSpan.FromSeconds(12);
+
+    // Segoe Fluent Icons: a crossed-out speaker, and one with no wave, one, two and three.
+    private const string MutedGlyph = "\uE74F";
+    private static readonly string[] SpeakerGlyphs = ["\uE992", "\uE993", "\uE994", "\uE995"];
+
+    private static readonly string[] BassLevels = ["min", "mid", "max"];
 
     private readonly BraviaEngine _engine;
     private readonly Action _onAuthenticate;
     private readonly Action _onChooseSoundbar;
+    private readonly Action _onOpenSettings;
     private readonly FlyoutTransitionController _presentation = new();
+    private readonly WheelStepCounter _wheel = new();
+    private readonly DispatcherTimer _searchHintTimer = new() { Interval = SearchHintDelay };
     private AppSettings _settings;
-    private DispatcherTimer? _animationTimer;
+    private FrameAnimation? _animation;
     private PixelRect? _trayAnchor;
     private FlyoutPlacement _placement;
     private PixelPoint? _lastDeactivationCursor;
     private uint _lastDeactivationMessageTime;
+    private SoundbarState? _lastLiveState;
+    private string? _badgeKind;
     private bool _inputMenuOpen;
     private bool _deactivatedWhileInputMenuOpen;
     private Action? _afterCloseAction;
     private bool _isUpdatingUi;
-    private bool _isDraggingSlider;
-    private bool _isDraggingRearSlider;
+    private bool _isSearchHintShown;
+    private bool _isCloaked;
     private bool _allowClose;
-    private bool _bassControlsEnabled;
     private string _bassLevel = "mid";
 
-    private static readonly Geometry SpeakerUnmutedGeometry = Geometry.Parse(
-        "M2,8v8h4l6,5V3L6,8H2z M16.5,8c.9,1.1 1.5,2.5 1.5,4s-.6,2.9-1.5,4l-1.5-1.5c.6-.7 1-1.6 1-2.5s-.4-1.8-1-2.5L16.5,8z M19,5.5c1.9,1.7 3,4 3,6.5s-1.1,4.8-3,6.5l-1.5-1.5c1.5-1.3 2.5-3.1 2.5-5s-1-3.7-2.5-5L19,5.5z");
-    private static readonly Geometry SpeakerMutedGeometry = Geometry.Parse(
-        "M2,8v8h4l6,5V3L6,8H2z M15.4,9.4L18,12l-2.6,2.6 1.4,1.4 2.6-2.6 2.6,2.6 1.4-1.4L20.8,12l2.6-2.6-1.4-1.4-2.6,2.6-2.6-2.6-1.4,1.4z");
-
-    public FlyoutWindow(BraviaEngine engine, AppSettings settings, Action onAuthenticate, Action onChooseSoundbar)
+    public FlyoutWindow(
+        BraviaEngine engine,
+        AppSettings settings,
+        Action onAuthenticate,
+        Action onChooseSoundbar,
+        Action onOpenSettings)
     {
         InitializeComponent();
         // Assign the shared device limits in code. Referencing const fields through
@@ -60,6 +76,7 @@ public partial class FlyoutWindow : Window
         _settings = settings;
         _onAuthenticate = onAuthenticate;
         _onChooseSoundbar = onChooseSoundbar;
+        _onOpenSettings = onOpenSettings;
 
         WindowBackdropService.Attach(this, WindowBackdropKind.TransientWindow);
         Deactivated += OnDeactivated;
@@ -68,24 +85,28 @@ public partial class FlyoutWindow : Window
             ApplySettings(_settings);
             UpdateState(_engine.CurrentState);
         };
-
-        SliderVolume.PreviewMouseDown += (_, _) => _isDraggingSlider = true;
-        SliderVolume.PreviewMouseUp += (_, _) => _isDraggingSlider = false;
-        // A drag can end without a mouse-up reaching the slider, for example when the flyout
-        // hides mid-drag. Left set, the slider would stop following the soundbar's volume.
-        SliderVolume.LostMouseCapture += (_, _) => _isDraggingSlider = false;
-        // The rear level needs the same guard: a keepalive snapshot moved its thumb mid-drag.
-        SliderRear.PreviewMouseDown += (_, _) => _isDraggingRearSlider = true;
-        SliderRear.PreviewMouseUp += (_, _) => _isDraggingRearSlider = false;
-        SliderRear.LostMouseCapture += (_, _) => _isDraggingRearSlider = false;
+        // The status card and the rear level change the height while the flyout is open. The window
+        // grows downwards by itself, over the taskbar.
+        SizeChanged += (_, _) => RepositionIfVisible();
+        _searchHintTimer.Tick += (_, _) => ShowSearchHint();
     }
 
     public void ApplySettings(AppSettings settings)
     {
         _settings = settings;
         PanelRearSpeaker.Visibility = _settings.ShowRearSpeaker ? Visibility.Visible : Visibility.Collapsed;
-        if (IsVisible)
-            Dispatcher.BeginInvoke(RepositionIfVisible, DispatcherPriority.Loaded);
+    }
+
+    /// <summary>
+    /// Does ahead of time what made the first opening take a fifth of a second: loading the styles,
+    /// building the controls and measuring their text.
+    /// </summary>
+    internal void Prepare()
+    {
+        if (IsVisible) return;
+        var content = (FrameworkElement)Content;
+        content.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        content.Arrange(new Rect(content.DesiredSize));
     }
 
     internal void ToggleFromTray(TrayActivation activation, PixelRect? trayAnchor)
@@ -138,6 +159,7 @@ public partial class FlyoutWindow : Window
     {
         _allowClose = true;
         _afterCloseAction = null;
+        _searchHintTimer.Stop();
         StopAnimation();
         Close();
     }
@@ -152,6 +174,18 @@ public partial class FlyoutWindow : Window
         base.OnClosing(e);
     }
 
+    // Held down, Enter or a letter would flip its setting back and forth, and Page Up would reach full
+    // volume in half a second. This runs before the focused control takes the key.
+    protected override void OnPreviewKeyDown(KeyEventArgs e)
+    {
+        base.OnPreviewKeyDown(e);
+        if (e.IsRepeat && e.Key is Key.M or Key.N or Key.S or Key.V or Key.VolumeMute
+                or Key.Return or Key.PageUp or Key.PageDown)
+        {
+            e.Handled = true;
+        }
+    }
+
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
@@ -161,43 +195,64 @@ public partial class FlyoutWindow : Window
         {
             RequestClose(causedByDeactivation: false);
             e.Handled = true;
+            return;
         }
-        else if (e.Key is Key.Up or Key.Add or Key.VolumeUp)
+
+        if (!SliderVolume.IsEnabled) return;
+        switch (e.Key)
         {
-            if (!SliderVolume.IsEnabled) return;
-            SliderVolume.Value = Math.Clamp(Math.Round(SliderVolume.Value) + 1, 0, 100);
-            e.Handled = true;
+            case Key.Up or Key.Add or Key.OemPlus or Key.VolumeUp:
+                _ = _engine.StepVolumeAsync(1);
+                break;
+            case Key.Down or Key.Subtract or Key.OemMinus or Key.VolumeDown:
+                _ = _engine.StepVolumeAsync(-1);
+                break;
+            case Key.PageUp:
+                _ = _engine.StepVolumeAsync(5);
+                break;
+            case Key.PageDown:
+                _ = _engine.StepVolumeAsync(-5);
+                break;
+            case Key.M or Key.VolumeMute:
+                _ = _engine.ToggleMuteAsync();
+                break;
+            case Key.N:
+                _ = _engine.ToggleNightModeAsync();
+                break;
+            case Key.S:
+                _ = _engine.ToggleSoundFieldAsync();
+                break;
+            case Key.V:
+                _ = _engine.ToggleVoiceModeAsync();
+                break;
+            default:
+                return;
         }
-        else if (e.Key is Key.Down or Key.Subtract or Key.VolumeDown)
+        e.Handled = true;
+    }
+
+    // The wheel changes the volume wherever the pointer is, and the rear level over its own row.
+    protected override void OnPreviewMouseWheel(MouseWheelEventArgs e)
+    {
+        base.OnPreviewMouseWheel(e);
+        if (e.Handled) return;
+
+        var overRear = PanelRearSpeaker.IsMouseOver;
+        // On a screen too short for the flyout, the wheel has to scroll it.
+        if (!overRear && !VolumeRow.IsMouseOver &&
+            MainScrollViewer.ComputedVerticalScrollBarVisibility == Visibility.Visible)
         {
-            if (!SliderVolume.IsEnabled) return;
-            SliderVolume.Value = Math.Clamp(Math.Round(SliderVolume.Value) - 1, 0, 100);
-            e.Handled = true;
+            return;
         }
-        else if (e.Key is Key.M or Key.VolumeMute)
-        {
-            if (!BtnSliderMute.IsEnabled) return;
-            _ = _engine.ToggleMuteAsync();
-            e.Handled = true;
-        }
-        else if (e.Key == Key.N)
-        {
-            if (!BtnNightMode.IsEnabled) return;
-            _ = _engine.ToggleNightModeAsync();
-            e.Handled = true;
-        }
-        else if (e.Key == Key.S)
-        {
-            if (!BtnSoundField.IsEnabled) return;
-            _ = _engine.ToggleSoundFieldAsync();
-            e.Handled = true;
-        }
-        else if (e.Key == Key.V)
-        {
-            if (!BtnVoiceMode.IsEnabled) return;
-            _ = _engine.ToggleVoiceModeAsync();
-            e.Handled = true;
-        }
+
+        e.Handled = true;
+        var steps = _wheel.Add(e.Delta);
+        if (steps == 0 || !SliderVolume.IsEnabled) return;
+
+        if (overRear)
+            SliderRear.Value = Math.Clamp(Math.Round(SliderRear.Value) + steps, SliderRear.Minimum, SliderRear.Maximum);
+        else
+            _ = _engine.StepVolumeAsync(steps);
     }
 
     public void UpdateState(SoundbarState state)
@@ -211,121 +266,187 @@ public partial class FlyoutWindow : Window
         _isUpdatingUi = true;
         try
         {
+            if (state.Connected) _lastLiveState = state;
+            // The engine's state goes back to its defaults while the soundbar is away. Showing that
+            // dropped every level to zero for a moment; the last values stay, dimmed, instead.
+            var shown = state.Connected ? state : _lastLiveState ?? state;
             var presentation = SoundbarUiPresentationFactory.Create(state);
-            TxtDeviceName.Text = state.DeviceName ?? "BRAVIA Theatre";
-            AuthRequiredCard.Visibility = presentation.ShowAuthenticationPrompt
-                ? Visibility.Visible
-                : Visibility.Collapsed;
-            DeviceAssociationCard.Visibility = presentation.ShowDeviceAssociationPrompt
-                ? Visibility.Visible
-                : Visibility.Collapsed;
-            CodecCard.Visibility = presentation.ShowAuthenticationPrompt || presentation.ShowDeviceAssociationPrompt
-                ? Visibility.Collapsed
-                : Visibility.Visible;
 
-            if (state.AuthRequired)
-            {
-                SetBrushResource(IconPower, Shape.FillProperty, "SystemFillColorCautionBrush");
-                BtnHeaderPower.ToolTip = "Sony account sign-in required";
-            }
-            else if (state.DeviceAssociationRequired)
-            {
-                SetBrushResource(IconPower, Shape.FillProperty, "SystemFillColorCautionBrush");
-                BtnHeaderPower.ToolTip = "Choose your soundbar to reconnect";
-            }
-            else if (!state.Connected)
-            {
-                SetBrushResource(IconPower, Shape.FillProperty, "SystemFillColorCriticalBrush");
-                BtnHeaderPower.ToolTip = "Connecting / Offline";
-            }
-            else if (state.Power)
-            {
-                SetBrushResource(IconPower, Shape.FillProperty, "SystemFillColorSuccessBrush");
-                BtnHeaderPower.ToolTip = "Power: On (click for standby)";
-            }
-            else
-            {
-                SetBrushResource(IconPower, Shape.FillProperty, "TextFillColorTertiaryBrush");
-                BtnHeaderPower.ToolTip = "Power: Standby (click to turn on)";
-            }
-
-            var function = string.IsNullOrWhiteSpace(state.Function) ? "HDMI" : state.Function;
-            var normalizedFunction = function.ToUpperInvariant();
-            TxtHeaderInput.Text = normalizedFunction;
-            TxtInput.Text = function.ToLowerInvariant() switch
-            {
-                "tv" => "TV / eARC",
-                "bluetooth" => "Bluetooth",
-                "hdmi" => "HDMI",
-                _ => normalizedFunction
-            };
-            AutomationProperties.SetName(BtnInputSource, $"Input source: {TxtInput.Text}");
-
-            ImgCodecBadge.Source = IconHelper.GetImageSource(state.CodecBadgeKind);
-            TxtCodecName.Text = state.HumanCodec;
-
-            if (!string.IsNullOrEmpty(state.Channel))
-            {
-                BadgeChannel.Visibility = Visibility.Visible;
-                TxtChannel.Text = state.Channel.EndsWith("ch", StringComparison.OrdinalIgnoreCase)
-                    ? state.Channel
-                    : $"{state.Channel} ch";
-            }
-            else
-            {
-                BadgeChannel.Visibility = Visibility.Collapsed;
-            }
-
-            if (!_isDraggingSlider)
-            {
-                SliderVolume.Value = state.Volume;
-                TxtVolumeValue.Text = state.Volume.ToString();
-            }
-
-            var connectedAndPowered = presentation.ControlsEnabled;
-            BtnHeaderPower.IsEnabled = state.Connected;
-            BtnInputSource.IsEnabled = connectedAndPowered;
-            BtnSliderMute.IsEnabled = connectedAndPowered;
-            BtnSoundField.IsEnabled = connectedAndPowered;
-            BtnNightMode.IsEnabled = connectedAndPowered;
-            BtnVoiceMode.IsEnabled = connectedAndPowered;
-            SliderVolume.IsEnabled = connectedAndPowered;
-
-            AutomationProperties.SetName(
-                BtnHeaderPower,
-                state.AuthRequired
-                    ? "Soundbar power unavailable: Sony account sign-in required"
-                    : state.DeviceAssociationRequired
-                    ? "Soundbar power unavailable: choose your soundbar to reconnect"
-                    : !state.Connected
-                    ? "Soundbar power: offline"
-                    : state.Power ? "Soundbar power: on" : "Soundbar power: standby");
-            AutomationProperties.SetName(
-                BtnSliderMute,
-                state.Mute ? "Unmute (currently muted)" : "Mute (currently unmuted)");
-
-            IconSpeaker.Data = state.Mute ? SpeakerMutedGeometry : SpeakerUnmutedGeometry;
-            UpdateBassStepper(state.Bass, connectedAndPowered);
-
-            if (!_isDraggingRearSlider)
-            {
-                SliderRear.Value = state.RearLevel;
-                TxtRearValue.Text = state.RearLevel > 0 ? $"+{state.RearLevel}" : state.RearLevel.ToString();
-            }
-            SliderRear.IsEnabled = connectedAndPowered;
-
-            BtnSoundField.IsChecked = state.SoundField;
-            BtnNightMode.IsChecked = state.NightMode;
-            BtnVoiceMode.IsChecked = state.VoiceMode;
-            TxtSoundFieldStatus.Text = state.SoundField ? "On" : "Off";
-            TxtNightModeStatus.Text = state.NightMode ? "On" : "Off";
-            TxtVoiceModeStatus.Text = state.VoiceMode ? "On" : "Off";
+            TxtDeviceName.Text = state.Connected || _lastLiveState == null
+                ? presentation.DeviceName
+                : SoundbarUiPresentationFactory.Create(_lastLiveState).DeviceName;
+            ShowStatusCard(state, presentation);
+            ShowPower(state);
+            ShowInput(shown);
+            ShowModes(shown, presentation.ControlsEnabled);
+            ShowLevels(shown, presentation.ControlsEnabled);
         }
         finally
         {
             _isUpdatingUi = false;
         }
     }
+
+    private void ShowStatusCard(SoundbarState state, SoundbarUiPresentation presentation)
+    {
+        AuthRequiredCard.Visibility = VisibleIf(presentation.ShowAuthenticationPrompt);
+        DeviceAssociationCard.Visibility = VisibleIf(presentation.ShowDeviceAssociationPrompt);
+        CodecCard.Visibility = VisibleIf(!presentation.ShowAuthenticationPrompt && !presentation.ShowDeviceAssociationPrompt);
+        BtnInputSource.Visibility = VisibleIf(presentation.ControlsEnabled);
+        BtnTurnOn.Visibility = VisibleIf(presentation.CanTurnOn);
+        SearchingTile.Visibility = VisibleIf(presentation.IsSearching);
+        ImgCodecBadge.Visibility = VisibleIf(!presentation.IsSearching);
+        ShowBadge(state.CodecBadgeKind);
+        FormatGlow.Visibility = VisibleIf(!SystemParameters.HighContrast);
+
+        if (!presentation.IsSearching || !IsVisible)
+            EndSearchHint();
+        else if (!_isSearchHintShown && !_searchHintTimer.IsEnabled)
+            _searchHintTimer.Start();
+        // Every failed attempt reports the same state again; the hint stays through those.
+        if (!_isSearchHintShown) ShowStatusText(presentation.Title, presentation.Detail);
+    }
+
+    private void ShowStatusText(string title, string? detail)
+    {
+        TxtCodecName.Text = title;
+        TxtCodecDetail.Text = detail;
+        TxtCodecDetail.Visibility = VisibleIf(!string.IsNullOrEmpty(detail));
+    }
+
+    // Someone is looking at the flyout and the soundbar still has not answered.
+    internal void ShowSearchHint()
+    {
+        _searchHintTimer.Stop();
+        if (!SearchingTile.IsVisible) return;
+        _isSearchHintShown = true;
+        ShowStatusText("Soundbar not found", "Still looking. Is it plugged in?");
+    }
+
+    private void EndSearchHint()
+    {
+        _searchHintTimer.Stop();
+        _isSearchHintShown = false;
+    }
+
+    private void ShowBadge(string badgeKind)
+    {
+        if (badgeKind == _badgeKind) return;
+
+        var animate = IsVisible && _badgeKind != null;
+        _badgeKind = badgeKind;
+        ImgPreviousBadge.Source = animate ? ImgCodecBadge.Source : null;
+        ImgCodecBadge.Source = IconHelper.GetImageSource(badgeKind);
+        if (animate)
+        {
+            Motion.Set(ImgPreviousBadge, OpacityProperty, 1);
+            Motion.To(ImgPreviousBadge, OpacityProperty, 0, 260);
+            Motion.Set(ImgCodecBadge, OpacityProperty, 0);
+            Motion.To(ImgCodecBadge, OpacityProperty, 1, 220);
+            Motion.Set(BadgeScale, ScaleTransform.ScaleXProperty, 0.9);
+            Motion.To(BadgeScale, ScaleTransform.ScaleXProperty, 1, 260);
+            Motion.Set(BadgeScale, ScaleTransform.ScaleYProperty, 0.9);
+            Motion.To(BadgeScale, ScaleTransform.ScaleYProperty, 1, 260);
+        }
+
+        var duration = animate ? 320 : 0;
+        if (FormatColors.For(badgeKind) is { } color)
+        {
+            foreach (var stop in FormatGlowBrush.GradientStops)
+                Motion.To(stop, Color.FromArgb(stop.Color.A, color.R, color.G, color.B), duration);
+            Motion.To(FormatGlow, OpacityProperty, FormatGlowStrength, duration);
+        }
+        else
+        {
+            Motion.To(FormatGlow, OpacityProperty, 0, duration);
+        }
+    }
+
+    private void ShowPower(SoundbarState state)
+    {
+        var isOn = state.Connected && state.Power;
+        BtnHeaderPower.IsEnabled = state.Connected;
+        BtnHeaderPower.ToolTip = isOn ? "Turn off" : "Turn on";
+        SetBrushResource(IconPower, Shape.FillProperty,
+            !state.Connected ? "TextFillColorDisabledBrush"
+            : isOn ? "SystemFillColorSuccessBrush"
+            : "TextFillColorSecondaryBrush");
+        Motion.To(PowerGlow, OpacityProperty, isOn && !SystemParameters.HighContrast ? 1 : 0, IsVisible ? 300 : 0);
+        AutomationProperties.SetName(
+            BtnHeaderPower,
+            state.AuthRequired
+                ? "Soundbar power unavailable: Sony account sign-in required"
+                : state.DeviceAssociationRequired
+                ? "Soundbar power unavailable: choose your soundbar to reconnect"
+                : !state.Connected
+                ? "Soundbar power: offline"
+                : isOn ? "Soundbar power: on" : "Soundbar power: standby");
+    }
+
+    private void ShowInput(SoundbarState shown)
+    {
+        TxtHeaderInput.Text = SoundbarUiPresentationFactory.InputName(shown.Function);
+        AutomationProperties.SetName(BtnInputSource, $"Input source: {TxtHeaderInput.Text}");
+    }
+
+    private void ShowModes(SoundbarState shown, bool enabled)
+    {
+        BtnNightMode.IsEnabled = enabled;
+        BtnSoundField.IsEnabled = enabled;
+        BtnVoiceMode.IsEnabled = enabled;
+        BtnNightMode.IsChecked = shown.NightMode;
+        BtnSoundField.IsChecked = shown.SoundField;
+        BtnVoiceMode.IsChecked = shown.VoiceMode;
+    }
+
+    private void ShowLevels(SoundbarState shown, bool enabled)
+    {
+        SliderVolume.IsEnabled = enabled;
+        SliderVolume.IsMuted = shown.Mute;
+        if (!SliderVolume.IsDragging)
+        {
+            SliderVolume.Value = shown.Volume;
+            TxtVolumeValue.Text = shown.Volume.ToString();
+        }
+
+        BtnSliderMute.IsEnabled = enabled;
+        BtnSliderMute.ToolTip = shown.Mute ? "Unmute (M)" : "Mute (M)";
+        AutomationProperties.SetName(
+            BtnSliderMute,
+            shown.Mute ? "Unmute (currently muted)" : "Mute (currently unmuted)");
+        IconSpeaker.Text = SpeakerGlyph(shown.Volume, shown.Mute);
+        IconSpeakerWaves.Visibility = VisibleIf(!shown.Mute);
+
+        SetBrushResource(TxtVolumeValue, TextBlock.ForegroundProperty,
+            !enabled ? "TextFillColorDisabledBrush"
+            : shown.Mute ? "TextFillColorTertiaryBrush"
+            : "TextFillColorPrimaryBrush");
+        var labelBrush = enabled ? "TextFillColorPrimaryBrush" : "TextFillColorDisabledBrush";
+        SetBrushResource(TxtBassLabel, TextBlock.ForegroundProperty, labelBrush);
+        SetBrushResource(TxtBassLevel, TextBlock.ForegroundProperty, labelBrush);
+        SetBrushResource(TxtRearLabel, TextBlock.ForegroundProperty, labelBrush);
+        SetBrushResource(TxtRearValue, TextBlock.ForegroundProperty, labelBrush);
+
+        ShowBass(shown.Bass, enabled);
+
+        SliderRear.IsEnabled = enabled;
+        if (!SliderRear.IsDragging)
+        {
+            SliderRear.Value = shown.RearLevel;
+            TxtRearValue.Text = FormatRearLevel(shown.RearLevel);
+        }
+    }
+
+    internal static string SpeakerGlyph(int volume, bool muted) => muted
+        ? MutedGlyph
+        : SpeakerGlyphs[volume <= 0 ? 0 : volume < 33 ? 1 : volume < 66 ? 2 : 3];
+
+    private static string FormatRearLevel(int level) => level switch
+    {
+        > 0 => $"+{level}",
+        < 0 => $"\u2212{-level}",
+        _ => "0"
+    };
 
     private void OnDeactivated(object? sender, EventArgs e)
     {
@@ -356,6 +477,12 @@ public partial class FlyoutWindow : Window
         if (transition.Exists) BeginClose(transition);
     }
 
+    private void CloseThen(Action action)
+    {
+        _afterCloseAction = action;
+        RequestClose(causedByDeactivation: false);
+    }
+
     private void BeginOpen(FlyoutTransition transition, PixelRect? trayAnchor)
     {
         StopAnimation();
@@ -366,7 +493,16 @@ public partial class FlyoutWindow : Window
         if (!wasVisible)
         {
             RootBorder.Opacity = 0;
+            // The control used last must not keep the focus, and its ring, into the next opening.
+            FocusManager.SetFocusedElement(this, null);
+            // Windows shows a new window at a default position, before it can be placed next to the
+            // tray icon. Cloaked, it is laid out, placed and drawn before anyone sees it.
+            new WindowInteropHelper(this).EnsureHandle();
+            SetCloaked(true);
             Show();
+            // Whoever opens the flyout during an outage is waiting for the soundbar.
+            _engine.CheckConnection(ConnectionCheckReason.UserIsWaiting);
+            UpdateState(_engine.CurrentState);
         }
 
         UpdateLayout();
@@ -380,9 +516,14 @@ public partial class FlyoutWindow : Window
 
         SetWindowPosition(start.Left, start.Top);
         Activate();
+        Focus();
         WindowBackdropService.Refresh(this);
-        if (!_presentation.IsCurrent(transition)) return;
-        StartAnimation(transition, start, target, RootBorder.Opacity, 1, TimeSpan.FromMilliseconds(170), easeOut: true);
+        if (!_presentation.IsCurrent(transition))
+        {
+            SetCloaked(false);
+            return;
+        }
+        StartAnimation(transition, start, target, 1, OpenDuration, wasVisible ? 0 : FramesUntilDrawn);
     }
 
     private void BeginClose(FlyoutTransition transition)
@@ -395,57 +536,43 @@ public partial class FlyoutWindow : Window
         }
 
         var target = OffsetTowardTaskbar(start, _placement.TaskbarEdge, GetAnimationOffset());
-        StartAnimation(transition, start, target, RootBorder.Opacity, 0, TimeSpan.FromMilliseconds(125), easeOut: false);
+        StartAnimation(transition, start, target, 0, CloseDuration, framesToWait: 0);
     }
 
     private void StartAnimation(
         FlyoutTransition transition,
         PixelRect start,
         PixelRect target,
-        double startOpacity,
         double targetOpacity,
         TimeSpan duration,
-        bool easeOut)
+        int framesToWait)
     {
-        if (!SystemParameters.ClientAreaAnimation)
-        {
-            SetWindowPosition(target.Left, target.Top);
-            RootBorder.Opacity = targetOpacity;
-            FinishTransition(transition);
-            return;
-        }
-
-        var startedAt = Stopwatch.GetTimestamp();
-        var timer = new DispatcherTimer(DispatcherPriority.Render, Dispatcher)
-        {
-            Interval = TimeSpan.FromMilliseconds(16)
-        };
-        _animationTimer = timer;
-        timer.Tick += (_, _) =>
-        {
-            if (!_presentation.IsCurrent(transition))
+        var startOpacity = RootBorder.Opacity;
+        var isOpening = transition.Target == FlyoutPresentationState.Opening;
+        _animation = FrameAnimation.Start(
+            Motion.IsEnabled ? duration : TimeSpan.Zero,
+            framesToWait,
+            progress =>
             {
-                StopAnimation(timer);
-                return;
-            }
+                if (!_presentation.IsCurrent(transition))
+                {
+                    StopAnimation();
+                    return;
+                }
 
-            var linearProgress = Math.Clamp(Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds / duration.TotalMilliseconds, 0, 1);
-            var easedProgress = easeOut
-                ? 1 - Math.Pow(1 - linearProgress, 3)
-                : Math.Pow(linearProgress, 3);
-
-            var left = Interpolate(start.Left, target.Left, easedProgress);
-            var top = Interpolate(start.Top, target.Top, easedProgress);
-            SetWindowPosition(left, top);
-            RootBorder.Opacity = startOpacity + ((targetOpacity - startOpacity) * easedProgress);
-
-            if (linearProgress >= 1)
+                // Opening arrives fast and settles; closing leaves without lingering.
+                var moved = isOpening ? 1 - Math.Pow(1 - progress, 4) : progress * progress;
+                SetWindowPosition(
+                    Interpolate(start.Left, target.Left, moved),
+                    Interpolate(start.Top, target.Top, moved));
+                RootBorder.Opacity = startOpacity + ((targetOpacity - startOpacity) * moved);
+                SetCloaked(false);
+            },
+            () =>
             {
-                StopAnimation(timer);
+                _animation = null;
                 FinishTransition(transition);
-            }
-        };
-        timer.Start();
+            });
     }
 
     private void FinishTransition(FlyoutTransition transition)
@@ -454,16 +581,16 @@ public partial class FlyoutWindow : Window
 
         if (_presentation.State == FlyoutPresentationState.Open)
         {
-            _placement = ResolvePlacement(_trayAnchor);
-            SetWindowPosition(_placement.Bounds.Left, _placement.Bounds.Top);
             RootBorder.Opacity = 1;
+            SetCloaked(false);
+            RepositionIfVisible();
             WindowBackdropService.Refresh(this);
         }
         else if (_presentation.State == FlyoutPresentationState.Hidden)
         {
             RootBorder.Opacity = 0;
             Hide();
-            RootBorder.Opacity = 1;
+            EndSearchHint();
             if (_afterCloseAction is { } action && !_allowClose &&
                 !Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished)
             {
@@ -475,16 +602,16 @@ public partial class FlyoutWindow : Window
 
     private void StopAnimation()
     {
-        var timer = _animationTimer;
-        _animationTimer = null;
-        timer?.Stop();
+        _animation?.Stop();
+        _animation = null;
     }
 
-    private void StopAnimation(DispatcherTimer timer)
+    private void SetCloaked(bool cloaked)
     {
-        timer.Stop();
-        if (ReferenceEquals(_animationTimer, timer))
-            _animationTimer = null;
+        if (_isCloaked == cloaked) return;
+        _isCloaked = cloaked;
+        var value = cloaked ? 1 : 0;
+        _ = DwmSetWindowAttribute(new WindowInteropHelper(this).Handle, DwmwaCloak, ref value, sizeof(int));
     }
 
     private FlyoutPlacement CalculatePlacement(PixelRect? requestedAnchor)
@@ -574,7 +701,7 @@ public partial class FlyoutWindow : Window
     {
         var hwnd = new WindowInteropHelper(this).Handle;
         var dpi = hwnd == IntPtr.Zero ? 96u : Math.Max(96u, GetDpiForWindow(hwnd));
-        return Math.Max(8, (int)Math.Round(12 * dpi / 96d));
+        return Math.Max(8, (int)Math.Round(16 * dpi / 96d));
     }
 
     private static PixelRect OffsetTowardTaskbar(PixelRect rect, TaskbarEdge edge, int offset) => edge switch
@@ -593,35 +720,32 @@ public partial class FlyoutWindow : Window
     private static void SetBrushResource(FrameworkElement element, DependencyProperty property, string resourceKey) =>
         element.SetResourceReference(property, resourceKey);
 
-    private void UpdateBassStepper(string bass, bool controlsEnabled)
+    private static Visibility VisibleIf(bool condition) => condition ? Visibility.Visible : Visibility.Collapsed;
+
+    private void ShowBass(string bass, bool enabled)
     {
         _bassLevel = NormalizeBassLevel(bass);
-        _bassControlsEnabled = controlsEnabled;
+        var level = Array.IndexOf(BassLevels, _bassLevel);
         var displayLevel = _bassLevel.ToUpperInvariant();
 
         TxtBassLevel.Text = displayLevel;
+        // The colors of a slider's fill and rail.
+        var (reached, rest) = enabled
+            ? ("AccentFillColorDefaultBrush", "ControlStrongFillColorDisabledBrush")
+            : ("ControlStrongFillColorDisabledBrush", "ControlAltFillColorQuarternaryBrush");
+        for (var mark = 0; mark < BassMarks.Children.Count; mark++)
+            SetBrushResource((Border)BassMarks.Children[mark], Border.BackgroundProperty, mark > level ? rest : reached);
+        BtnBassDecrease.IsEnabled = enabled && level > 0;
+        BtnBassIncrease.IsEnabled = enabled && level < BassLevels.Length - 1;
         AutomationProperties.SetName(TxtBassLevel, $"Current bass level: {displayLevel}");
-        BtnBassDecrease.IsEnabled = controlsEnabled && _bassLevel != "min";
-        BtnBassIncrease.IsEnabled = controlsEnabled && _bassLevel != "max";
         AutomationProperties.SetName(BtnBassDecrease, $"Decrease bass level from {displayLevel}");
         AutomationProperties.SetName(BtnBassIncrease, $"Increase bass level from {displayLevel}");
     }
 
     internal static string StepBassLevel(string bass, int direction)
     {
-        var index = NormalizeBassLevel(bass) switch
-        {
-            "min" => 0,
-            "max" => 2,
-            _ => 1
-        };
-        var target = Math.Clamp(index + Math.Sign(direction), 0, 2);
-        return target switch
-        {
-            0 => "min",
-            2 => "max",
-            _ => "mid"
-        };
+        var index = Array.IndexOf(BassLevels, NormalizeBassLevel(bass));
+        return BassLevels[Math.Clamp(index + Math.Sign(direction), 0, BassLevels.Length - 1)];
     }
 
     private static string NormalizeBassLevel(string? bass) => bass?.ToLowerInvariant() switch
@@ -642,46 +766,35 @@ public partial class FlyoutWindow : Window
     private void SliderRear_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (!IsInitialized || _isUpdatingUi || TxtRearValue == null) return;
-        var value = (int)Math.Round(e.NewValue);
-        TxtRearValue.Text = value > 0 ? $"+{value}" : value.ToString();
-        _ = _engine.SetRearLevelAsync(value);
+        var level = (int)Math.Round(e.NewValue);
+        TxtRearValue.Text = FormatRearLevel(level);
+        _ = _engine.SetRearLevelAsync(level);
     }
 
-    private void BorderVolume_MouseWheel(object sender, MouseWheelEventArgs e)
-    {
-        if (!SliderVolume.IsEnabled || e.Delta == 0) return;
-
-        e.Handled = true;
-        var step = e.Delta > 0 ? 1 : -1;
-        var target = Math.Clamp((int)Math.Round(SliderVolume.Value) + step, 0, 100);
-        SliderVolume.Value = target;
-    }
+    // What the soundbar reported during the drag was kept off the slider; show it now.
+    private void Slider_DragEnded(object? sender, EventArgs e) => UpdateState(_engine.CurrentState);
 
     private void BtnSliderMute_Click(object sender, RoutedEventArgs e) => _ = _engine.ToggleMuteAsync();
 
-    private void BtnBassDecrease_Click(object sender, RoutedEventArgs e)
-    {
-        var target = StepBassLevel(_bassLevel, -1);
-        if (target == _bassLevel) return;
-        UpdateBassStepper(target, _bassControlsEnabled);
-        _ = _engine.SetBassAsync(target);
-    }
+    private void BtnBassDecrease_Click(object sender, RoutedEventArgs e) =>
+        _ = _engine.SetBassAsync(StepBassLevel(_bassLevel, -1));
 
-    private void BtnBassIncrease_Click(object sender, RoutedEventArgs e)
-    {
-        var target = StepBassLevel(_bassLevel, 1);
-        if (target == _bassLevel) return;
-        UpdateBassStepper(target, _bassControlsEnabled);
-        _ = _engine.SetBassAsync(target);
-    }
+    private void BtnBassIncrease_Click(object sender, RoutedEventArgs e) =>
+        _ = _engine.SetBassAsync(StepBassLevel(_bassLevel, 1));
 
-    private void BtnSoundField_Click(object sender, RoutedEventArgs e) => _ = _engine.ToggleSoundFieldAsync();
+    private void BtnSoundField_ToggleRequested(object? sender, EventArgs e) => _ = _engine.ToggleSoundFieldAsync();
 
-    private void BtnNightMode_Click(object sender, RoutedEventArgs e) => _ = _engine.ToggleNightModeAsync();
+    private void BtnNightMode_ToggleRequested(object? sender, EventArgs e) => _ = _engine.ToggleNightModeAsync();
 
-    private void BtnVoiceMode_Click(object sender, RoutedEventArgs e) => _ = _engine.ToggleVoiceModeAsync();
+    private void BtnVoiceMode_ToggleRequested(object? sender, EventArgs e) => _ = _engine.ToggleVoiceModeAsync();
 
     private void BtnPower_Click(object sender, RoutedEventArgs e) => _ = _engine.TogglePowerAsync();
+
+    private void BtnSettings_Click(object sender, RoutedEventArgs e) => CloseThen(_onOpenSettings);
+
+    private void BtnAuthenticate_Click(object sender, RoutedEventArgs e) => CloseThen(_onAuthenticate);
+
+    private void BtnChooseSoundbar_Click(object sender, RoutedEventArgs e) => CloseThen(_onChooseSoundbar);
 
     private void BtnInputSource_Click(object sender, RoutedEventArgs e)
     {
@@ -718,7 +831,7 @@ public partial class FlyoutWindow : Window
             var targetInput = input;
             var item = new MenuItem
             {
-                Header = input.ToUpperInvariant(),
+                Header = SoundbarUiPresentationFactory.InputName(input),
                 IsCheckable = true,
                 IsChecked = string.Equals(_engine.CurrentState.Function, input, StringComparison.OrdinalIgnoreCase)
             };
@@ -733,17 +846,5 @@ public partial class FlyoutWindow : Window
         menu.PlacementTarget = BtnInputSource;
         menu.Placement = PlacementMode.Bottom;
         menu.IsOpen = true;
-    }
-
-    private void BtnAuthenticate_Click(object sender, RoutedEventArgs e)
-    {
-        _afterCloseAction = _onAuthenticate;
-        RequestClose(causedByDeactivation: false);
-    }
-
-    private void BtnChooseSoundbar_Click(object sender, RoutedEventArgs e)
-    {
-        _afterCloseAction = _onChooseSoundbar;
-        RequestClose(causedByDeactivation: false);
     }
 }

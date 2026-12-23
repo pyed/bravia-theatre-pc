@@ -1,9 +1,12 @@
+using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using BraviaTheatre.Core.Auth;
 using BraviaTheatre.Core.Engine;
 using BraviaTheatre.Core.Models;
+using BraviaTheatre.UI.Controls;
 using BraviaTheatre.UI.Models;
 using BraviaTheatre.UI.Views;
 
@@ -19,7 +22,7 @@ public class FlyoutWindowTests(WpfApplicationFixture wpf)
     public void RearSliderUsesTheDeviceRange() => WithFlyout(flyout =>
     {
         // Assigned in code: x:Static on a const compiles but fails in the single-file publish.
-        var rearSlider = Find<Slider>(flyout, "SliderRear");
+        var rearSlider = Find<LevelSlider>(flyout, "SliderRear");
 
         Assert.Equal(BraviaControlRanges.MinimumRearLevel, rearSlider.Minimum);
         Assert.Equal(BraviaControlRanges.MaximumRearLevel, rearSlider.Maximum);
@@ -76,6 +79,32 @@ public class FlyoutWindowTests(WpfApplicationFixture wpf)
     }
 
     [Fact]
+    public void SpeakerShowsAsManyWavesAsTheVolumeIsLoud()
+    {
+        string[] glyphs = [Glyph(0), Glyph(1), Glyph(40), Glyph(100)];
+
+        Assert.Equal(4, glyphs.Distinct().Count());
+        Assert.Equal(Glyph(1), Glyph(32));
+        Assert.Equal(Glyph(33), Glyph(65));
+        Assert.Equal(Glyph(66), Glyph(100));
+        Assert.DoesNotContain(FlyoutWindow.SpeakerGlyph(40, muted: true), glyphs);
+
+        static string Glyph(int volume) => FlyoutWindow.SpeakerGlyph(volume, muted: false);
+    }
+
+    [Fact]
+    public void PreparedFlyoutIsLaidOutButNotShown() => WithFlyout(flyout =>
+    {
+        // All of this used to happen at the first click on the tray icon.
+        flyout.UpdateState(new SoundbarState { Connected = true, Power = true });
+        flyout.Prepare();
+
+        Assert.False(flyout.IsVisible);
+        Assert.True(Find<Border>(flyout, "RootBorder").ActualHeight > 300);
+        Assert.True(Find<LevelSlider>(flyout, "SliderVolume").ActualWidth > 100);
+    });
+
+    [Fact]
     public void ExactlyOneStatusCardIsVisible() => WithFlyout(flyout =>
     {
         // The codec, sign-in, and soundbar-selection cards share one grid row.
@@ -101,12 +130,9 @@ public class FlyoutWindowTests(WpfApplicationFixture wpf)
     public void VolumeSliderFollowsTheSoundbarAfterAnInterruptedDrag() => WithFlyout(flyout =>
     {
         // A drag the flyout loses mid-way never delivers its mouse-up.
-        var volumeSlider = Find<Slider>(flyout, "SliderVolume");
+        var volumeSlider = Find<LevelSlider>(flyout, "SliderVolume");
         flyout.UpdateState(new SoundbarState { Connected = true, Power = true, Volume = 10 });
-        volumeSlider.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
-        {
-            RoutedEvent = UIElement.PreviewMouseDownEvent
-        });
+        volumeSlider.BeginDrag();
         volumeSlider.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0)
         {
             RoutedEvent = UIElement.LostMouseCaptureEvent
@@ -120,12 +146,9 @@ public class FlyoutWindowTests(WpfApplicationFixture wpf)
     [Fact]
     public void RearSliderIgnoresSnapshotsDuringADragAndFollowsAfterIt() => WithFlyout(flyout =>
     {
-        var rearSlider = Find<Slider>(flyout, "SliderRear");
+        var rearSlider = Find<LevelSlider>(flyout, "SliderRear");
         flyout.UpdateState(new SoundbarState { Connected = true, Power = true, RearLevel = 0 });
-        rearSlider.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
-        {
-            RoutedEvent = UIElement.PreviewMouseDownEvent
-        });
+        rearSlider.BeginDrag();
 
         // A keepalive snapshot arriving mid-drag used to move the thumb under the pointer.
         flyout.UpdateState(new SoundbarState { Connected = true, Power = true, RearLevel = 4 });
@@ -139,10 +162,82 @@ public class FlyoutWindowTests(WpfApplicationFixture wpf)
         Assert.Equal(4, rearSlider.Value);
     });
 
+    [Fact]
+    public void LastLevelsStayWhileTheSoundbarIsAway() => WithFlyout(flyout =>
+    {
+        // Every level dropped to zero for the length of an outage, and the name changed.
+        flyout.UpdateState(new SoundbarState { Connected = true, Power = true, Volume = 34, Bass = "max", DeviceName = "Test bar" });
+
+        flyout.UpdateState(SoundbarState.Disconnected);
+
+        Assert.Equal(34, Find<LevelSlider>(flyout, "SliderVolume").Value);
+        Assert.Equal("MAX", Find<TextBlock>(flyout, "TxtBassLevel").Text);
+        Assert.Equal("Test bar", Find<TextBlock>(flyout, "TxtDeviceName").Text);
+        Assert.False(Find<LevelSlider>(flyout, "SliderVolume").IsEnabled);
+    });
+
+    [Fact]
+    public void SearchHintStaysUntilTheSoundbarAnswers() => WithFlyout(flyout =>
+    {
+        WpfApplicationFixture.ShowOutOfSight(flyout);
+        var status = Find<TextBlock>(flyout, "TxtCodecName");
+        flyout.UpdateState(SoundbarState.Disconnected);
+        Assert.Equal("Connecting\u2026", status.Text);
+        flyout.ShowSearchHint();
+
+        // The engine reports the same state after every failed attempt.
+        flyout.UpdateState(SoundbarState.Disconnected);
+        Assert.Equal("Soundbar not found", status.Text);
+
+        flyout.UpdateState(new SoundbarState { Connected = true, Power = false });
+        Assert.Equal("Standby", status.Text);
+        flyout.UpdateState(SoundbarState.Disconnected);
+        Assert.Equal("Connecting\u2026", status.Text);
+    });
+
+    [Fact]
+    public void TileShowsTheSoundbarsStateNotTheClick() => WithFlyout(flyout =>
+    {
+        // This engine is not connected, so it refuses the command; the tile used to flip anyway.
+        flyout.UpdateState(new SoundbarState { Connected = true, Power = true });
+        var tile = Find<ActionTile>(flyout, "BtnNightMode");
+
+        tile.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        ((System.Windows.Automation.Provider.IToggleProvider)
+            new System.Windows.Automation.Peers.ToggleButtonAutomationPeer(tile)).Toggle();
+
+        Assert.False(tile.IsChecked);
+    });
+
+    [Theory]
+    [InlineData(Key.M, true)]
+    [InlineData(Key.N, true)]
+    [InlineData(Key.S, true)]
+    [InlineData(Key.V, true)]
+    [InlineData(Key.Return, true)]
+    [InlineData(Key.PageUp, true)]
+    [InlineData(Key.Up, false)]
+    public void HeldKeyCountsOnceUnlessItIsAnArrow(Key key, bool countsOnce) => WithFlyout(flyout =>
+    {
+        Assert.False(IsSwallowed(flyout, key, isRepeat: false));
+        Assert.Equal(countsOnce, IsSwallowed(flyout, key, isRepeat: true));
+    });
+
+    [Theory]
+    [InlineData(new[] { 40, 40, 40 }, 1)]
+    [InlineData(new[] { 120, 120 }, 2)]
+    [InlineData(new[] { 100, -120 }, -1)]
+    [InlineData(new[] { -30, -30 }, 0)]
+    public void WheelCountsWholeNotches(int[] deltas, int expected)
+    {
+        var wheel = new BraviaTheatre.UI.Services.WheelStepCounter();
+        Assert.Equal(expected, deltas.Sum(wheel.Add));
+    }
+
     private void WithFlyout(Action<FlyoutWindow> test) => wpf.Run(() =>
     {
         using var engine = new BraviaEngine(new SonyCredentials(), "test-host");
-        var flyout = new FlyoutWindow(engine, new AppSettings(), static () => { }, static () => { });
+        var flyout = new FlyoutWindow(engine, new AppSettings(), static () => { }, static () => { }, static () => { });
         try
         {
             test(flyout);
@@ -152,6 +247,20 @@ public class FlyoutWindowTests(WpfApplicationFixture wpf)
             flyout.CloseForShutdown();
         }
     });
+
+    private static bool IsSwallowed(Window window, Key key, bool isRepeat)
+    {
+        var source = HwndSource.FromHwnd(new WindowInteropHelper(window).EnsureHandle());
+        var press = new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, key)
+        {
+            RoutedEvent = UIElement.PreviewKeyDownEvent
+        };
+        // WPF marks repeats itself and offers no public way to.
+        typeof(KeyEventArgs).GetMethod("SetRepeat", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(press, [isRepeat]);
+        window.RaiseEvent(press);
+        return press.Handled;
+    }
 
     private static T Find<T>(FrameworkElement root, string name) => Assert.IsType<T>(root.FindName(name));
 }

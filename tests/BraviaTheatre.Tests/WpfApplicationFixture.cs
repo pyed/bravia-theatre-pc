@@ -84,6 +84,16 @@ public sealed class WpfApplicationFixture : IDisposable
         failure?.Throw();
     }
 
+    /// <summary>Lays a window out as on the desktop, where nobody sees it and it takes no focus.</summary>
+    internal static void ShowOutOfSight(Window window)
+    {
+        window.WindowStartupLocation = WindowStartupLocation.Manual;
+        window.Left = window.Top = -20000;
+        window.ShowInTaskbar = false;
+        window.ShowActivated = false;
+        window.Show();
+    }
+
     public void Dispose()
     {
         _dispatcher.InvokeShutdown();

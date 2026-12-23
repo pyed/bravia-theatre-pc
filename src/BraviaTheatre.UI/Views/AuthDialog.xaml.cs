@@ -26,6 +26,8 @@ public partial class AuthDialog : Window
     private readonly List<Window> _popups = new();
 
     private const string LoadingSignInText = "Loading Sony sign-in…";
+    private const string LoadingSignInHint = "Use your account from the BRAVIA Connect app";
+    private const string CompleteText = "Complete and connect";
     private const string ToManualModeText = "Switch to manual mode (F12)";
     private const string ToAutomaticModeText = "Switch back to automatic sign-in (F12)";
 
@@ -58,8 +60,7 @@ public partial class AuthDialog : Window
     {
         try
         {
-            OverlayProgress.Visibility = Visibility.Visible;
-            TxtProgressStatus.Text = LoadingSignInText;
+            ShowProgress(LoadingSignInText, LoadingSignInHint);
 
             _webViewSessionDirectory = WebViewProfileService.PrepareSessionDirectory(App.GetAppDataDir());
             var env = await CoreWebView2Environment.CreateAsync(userDataFolder: _webViewSessionDirectory);
@@ -78,6 +79,7 @@ public partial class AuthDialog : Window
             AuthWebView.CoreWebView2.NavigationStarting += CoreWebView2_NavigationStarting;
             AuthWebView.CoreWebView2.NewWindowRequested += CoreWebView2_NewWindowRequested;
             AuthWebView.CoreWebView2.ProcessFailed += CoreWebView2_ProcessFailed;
+            AuthWebView.CoreWebView2.DOMContentLoaded += CoreWebView2_DOMContentLoaded;
             AuthWebView.NavigationCompleted += AuthWebView_NavigationCompleted;
 
             AuthWebView.Source = new Uri(_authUrl!);
@@ -91,6 +93,22 @@ public partial class AuthDialog : Window
             App.Log($"WebView2 initialization failed ({ex.GetType().Name}); falling back to manual mode.", DiagnosticLevel.Critical);
             SwitchToManualMode();
         }
+    }
+
+    // The browser is a window of its own, and Windows draws it over anything WPF puts in its place.
+    // The progress used to be behind it, so sign-in looked stuck while the keys were fetched.
+    internal void ShowProgress(string status, string hint)
+    {
+        TxtProgressStatus.Text = status;
+        TxtProgressHint.Text = hint;
+        ProgressPanel.Visibility = Visibility.Visible;
+        AuthWebView.Visibility = Visibility.Hidden;
+    }
+
+    internal void HideProgress()
+    {
+        ProgressPanel.Visibility = Visibility.Collapsed;
+        AuthWebView.Visibility = Visibility.Visible;
     }
 
     private async Task ProcessAuthCallbackAsync(string codeOrUrl)
@@ -112,8 +130,8 @@ public partial class AuthDialog : Window
             return;
         }
 
-        OverlayProgress.Visibility = Visibility.Visible;
-        TxtProgressStatus.Text = "Exchanging session keys & connecting...";
+        ShowProgress("Connecting to your soundbar…", "This takes a few seconds");
+        BtnManualComplete.Content = "Connecting…";
         BtnManualComplete.IsEnabled = false;
 
         try
@@ -144,16 +162,12 @@ public partial class AuthDialog : Window
         catch (OperationCanceledException)
         {
             // The soundbar choice was cancelled.
-            _isProcessing = false;
-            OverlayProgress.Visibility = Visibility.Collapsed;
-            BtnManualComplete.IsEnabled = true;
+            EndProcessing();
             RestartAutomaticSignIn();
         }
         catch (Exception ex)
         {
-            _isProcessing = false;
-            OverlayProgress.Visibility = Visibility.Collapsed;
-            BtnManualComplete.IsEnabled = true;
+            EndProcessing();
 
             var detail = ex is InvalidOperationException or ArgumentException
                 ? ex.Message
@@ -161,6 +175,14 @@ public partial class AuthDialog : Window
             MessageBox.Show($"Authentication and key exchange failed:\n\n{detail}", "Authentication Error", MessageBoxButton.OK, MessageBoxImage.Error);
             RestartAutomaticSignIn();
         }
+    }
+
+    private void EndProcessing()
+    {
+        _isProcessing = false;
+        HideProgress();
+        BtnManualComplete.Content = CompleteText;
+        BtnManualComplete.IsEnabled = true;
     }
 
     // The authorization code of a failed or cancelled exchange is spent, and the view still shows
@@ -175,8 +197,7 @@ public partial class AuthDialog : Window
         _authUrl = authUrl;
         _codeVerifier = codeVerifier;
         _expectedState = state;
-        TxtProgressStatus.Text = LoadingSignInText;
-        OverlayProgress.Visibility = Visibility.Visible;
+        ShowProgress(LoadingSignInText, LoadingSignInHint);
         view.Navigate(authUrl);
     }
 
@@ -267,6 +288,7 @@ public partial class AuthDialog : Window
                 AuthWebView.CoreWebView2.NavigationStarting -= CoreWebView2_NavigationStarting;
                 AuthWebView.CoreWebView2.NewWindowRequested -= CoreWebView2_NewWindowRequested;
                 AuthWebView.CoreWebView2.ProcessFailed -= CoreWebView2_ProcessFailed;
+                AuthWebView.CoreWebView2.DOMContentLoaded -= CoreWebView2_DOMContentLoaded;
             }
             AuthWebView.NavigationCompleted -= AuthWebView_NavigationCompleted;
             AuthWebView.Dispose();
@@ -372,14 +394,19 @@ public partial class AuthDialog : Window
         // A crashed or hung page leaves the dialog blank; manual sign-in still works.
         App.Log($"WebView2 sign-in stopped working ({args.ProcessFailedKind}); switching to manual mode.", DiagnosticLevel.Critical);
         if (_isClosed || _isProcessing) return;
-        OverlayProgress.Visibility = Visibility.Collapsed;
+        HideProgress();
         SwitchToManualMode();
     }
 
-    private void AuthWebView_NavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs args)
+    // A page that is slow to finish can be used long before it has.
+    private void CoreWebView2_DOMContentLoaded(object? sender, CoreWebView2DOMContentLoadedEventArgs args) => ShowPage();
+
+    // Also raised for a page that could not be loaded, which then says so itself.
+    private void AuthWebView_NavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs args) => ShowPage();
+
+    private void ShowPage()
     {
-        if (!_isProcessing && !_isClosed)
-            OverlayProgress.Visibility = Visibility.Collapsed;
+        if (!_isProcessing && !_isClosed) HideProgress();
     }
 
     private Task<string?> SelectDeviceAsync(
@@ -392,7 +419,11 @@ public partial class AuthDialog : Window
             return Dispatcher.InvokeAsync(() => SelectDeviceAsync(devices, cancellationToken)).Task.Unwrap();
         }
 
-        var dialog = new DeviceSelectionDialog(devices) { Owner = this };
+        var dialog = new DeviceSelectionDialog(devices)
+        {
+            Owner = this,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner
+        };
         return Task.FromResult(dialog.ShowDialog() == true ? dialog.SelectedDeviceId : null);
     }
 }

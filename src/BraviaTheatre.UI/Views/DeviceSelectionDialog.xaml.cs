@@ -25,7 +25,7 @@ public partial class DeviceSelectionDialog : Window
         DialogResult = true;
     }
 
-    private void DeviceList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+    private void Device_MouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
         if (SelectedDeviceId == null) return;
         DialogResult = true;

@@ -18,7 +18,8 @@
 #   aac.png           -> MPEG-2 / MPEG-4 AAC
 #   dsd.png           -> Direct Stream Digital
 #   360ra.png         -> Sony 360 Reality Audio
-#   idle.png          -> Standby / Unknown / Inactive
+#   idle.png          -> Standby / Unknown / Inactive, in the flyout and in notifications
+#                        (the tray icon draws a soundbar then; see Services/IconHelper.cs)
 #
 # Recommended source size: 256x256 RGBA PNG.
 # Run `python3 build.py` from this folder to regenerate all master assets from raw/.

@@ -15,6 +15,12 @@ public sealed class AppSettings
     // matters, and a copy in this file drifted from it (see AutoStartService).
     public bool TrayIconGuidanceShown { get; set; }
     public bool ShowRearSpeaker { get; set; }
+
+    /// <summary>The wheel over the tray icon changes the volume.</summary>
+    public bool TrayWheelVolume { get; set; } = true;
+    public bool ShowOnScreenDisplay { get; set; } = true;
+    /// <summary>The on-screen display also announces a new sound format.</summary>
+    public bool AnnounceFormat { get; set; }
     public bool EnableGlobalHotkeys { get; set; } = true;
 
     public string HotkeyVolumeUp { get; set; } = "Ctrl + Alt + Up";

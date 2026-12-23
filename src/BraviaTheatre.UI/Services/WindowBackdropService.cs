@@ -96,13 +96,6 @@ internal static class WindowBackdropService
     }
 
     [DllImport("dwmapi.dll")]
-    private static extern int DwmSetWindowAttribute(
-        IntPtr hwnd,
-        int attribute,
-        ref int value,
-        int valueSize);
-
-    [DllImport("dwmapi.dll")]
     private static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref Margins margins);
 
     [DllImport("dwmapi.dll")]
@@ -136,6 +129,7 @@ internal static class WindowBackdropService
             if (source == null || source.IsDisposed) return;
 
             var highContrast = SystemParameters.HighContrast;
+            ContrastColors.Apply(window, highContrast);
             var plan = CreatePlan(Environment.OSVersion.Version, highContrast, kind);
             var handle = source.Handle;
             var planRequestsBackdrop = plan.UseAcrylicComposition ||

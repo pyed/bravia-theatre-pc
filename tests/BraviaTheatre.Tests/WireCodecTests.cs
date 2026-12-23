@@ -192,13 +192,13 @@ public class WireCodecTests
     }
 
     [Theory]
-    [InlineData("dolby_atmos_truehd", "atmos_truehd", "Dolby Atmos (TrueHD)")]
-    [InlineData("dolby_atmos_digital_plus", "atmos", "Dolby Atmos (DD+)")]
+    [InlineData("dolby_atmos_truehd", "atmos_truehd", "Dolby Atmos · TrueHD")]
+    [InlineData("dolby_atmos_digital_plus", "atmos", "Dolby Atmos · Digital Plus")]
     [InlineData("dolby_digital_plus", "ddplus", "Dolby Digital Plus")]
     [InlineData("dolby_digital", "dd", "Dolby Digital")]
     [InlineData("dolby_audio", "ddplus", "Dolby Audio")]
-    [InlineData("dts_x_master_audio", "dtsx", "DTS:X Master Audio")]
-    [InlineData("dts_hd_master_audio", "dtshd", "DTS-HD MA")]
+    [InlineData("dts_x_master_audio", "dtsx", "DTS:X · Master Audio")]
+    [InlineData("dts_hd_master_audio", "dtshd", "DTS-HD · Master Audio")]
     [InlineData("lpcm", "lpcm", "LPCM")]
     public void TestCodecClassification(string raw, string expectedKind, string expectedLabel)
     {
@@ -271,5 +271,32 @@ public class WireCodecTests
         Assert.Equal("test.path", path);
         Assert.Equal(expected, states["test.path"]);
         Assert.Equal(expected, notified);
+    }
+
+    // A notification holds a list of entries, as a snapshot does. Only the first used to be read,
+    // so a format change that came with its channels showed the old channels until a keepalive.
+    [Fact]
+    public void NotificationWithSeveralChangesYieldsAllOfThem()
+    {
+        static byte[] Text(string path, string value) =>
+        [
+            .. ProtobufWireCodec.LengthDelimited(1, Encoding.UTF8.GetBytes(path)),
+            .. ProtobufWireCodec.LengthDelimited(4, ProtobufWireCodec.LengthDelimited(1, Encoding.UTF8.GetBytes(value)))
+        ];
+        byte[] volume = [.. ProtobufWireCodec.LengthDelimited(1, "volume"u8.ToArray()), 0x10, 0x15];
+        byte[] together =
+        [
+            .. ProtobufWireCodec.LengthDelimited(1, Text("playback_control.audio_format", "dolby_atmos")),
+            .. ProtobufWireCodec.LengthDelimited(1, Text("playback_control.audio_channel", "7.1"))
+        ];
+        var notification = ProtobufWireCodec.LengthDelimited(2,
+        [
+            .. ProtobufWireCodec.LengthDelimited(1, together),
+            .. ProtobufWireCodec.LengthDelimited(1, ProtobufWireCodec.LengthDelimited(1, volume))
+        ]);
+
+        Assert.Equal(
+            [("playback_control.audio_format", "dolby_atmos"), ("playback_control.audio_channel", "7.1"), ("volume", (object?)21)],
+            NotifyParser.ParseNotifyEntries(notification));
     }
 }

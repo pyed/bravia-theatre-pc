@@ -1,19 +1,23 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 
 namespace BraviaTheatre.Core.Models;
 
+/// <summary>A sound format for display: the name people know it by, and the variant playing.</summary>
+public readonly record struct CodecLabel(string Title, string? Detail = null);
+
 public static class CodecTaxonomy
 {
-    private readonly record struct CodecInfo(string BadgeKind, string DisplayName);
+    private readonly record struct CodecInfo(string BadgeKind, string Title, string? Detail = null);
 
     private static readonly Dictionary<string, CodecInfo> CodecMap = new(StringComparer.OrdinalIgnoreCase)
     {
         // Dolby Atmos
-        ["dolby_atmos_truehd"] = new("atmos_truehd", "Dolby Atmos (TrueHD)"),
-        ["dolby_atmos_mat"] = new("atmos", "Dolby Atmos (MAT)"),
-        ["dolby_atmos_digital_plus"] = new("atmos", "Dolby Atmos (DD+)"),
+        ["dolby_atmos_truehd"] = new("atmos_truehd", "Dolby Atmos", "TrueHD"),
+        ["dolby_atmos_mat"] = new("atmos", "Dolby Atmos", "MAT"),
+        ["dolby_atmos_digital_plus"] = new("atmos", "Dolby Atmos", "Digital Plus"),
         ["dolby_atmos"] = new("atmos", "Dolby Atmos"),
         ["atmos"] = new("atmos", "Dolby Atmos"),
 
@@ -35,30 +39,30 @@ public static class CodecTaxonomy
         // DTS and IMAX Enhanced
         ["dts_x"] = new("dtsx", "DTS:X"),
         ["dtsx"] = new("dtsx", "DTS:X"),
-        ["dts_x_master_audio"] = new("dtsx", "DTS:X Master Audio"),
-        ["dts_x_high_resolution"] = new("dtsx", "DTS:X High Resolution"),
-        ["dts_x_imax"] = new("imax", "IMAX Enhanced DTS:X"),
-        ["imax_dts_x"] = new("imax", "IMAX Enhanced DTS:X"),
-        ["imax_dts"] = new("imax", "IMAX Enhanced DTS"),
-        ["dts_hd_master_audio"] = new("dtshd", "DTS-HD MA"),
-        ["dts_hd_high_resolution"] = new("dtshd", "DTS-HD HRA"),
+        ["dts_x_master_audio"] = new("dtsx", "DTS:X", "Master Audio"),
+        ["dts_x_high_resolution"] = new("dtsx", "DTS:X", "High Resolution"),
+        ["dts_x_imax"] = new("imax", "IMAX Enhanced", "DTS:X"),
+        ["imax_dts_x"] = new("imax", "IMAX Enhanced", "DTS:X"),
+        ["imax_dts"] = new("imax", "IMAX Enhanced", "DTS"),
+        ["dts_hd_master_audio"] = new("dtshd", "DTS-HD", "Master Audio"),
+        ["dts_hd_high_resolution"] = new("dtshd", "DTS-HD", "High Resolution"),
         ["dts_hd"] = new("dtshd", "DTS-HD"),
         ["dtshd"] = new("dtshd", "DTS-HD"),
-        ["dts_es_6_1_matrix"] = new("dts", "DTS-ES Matrix 6.1"),
-        ["dts_es_6_1_discrete"] = new("dts", "DTS-ES Discrete 6.1"),
-        ["dts_es_8ch_discrete"] = new("dts", "DTS-ES Discrete 8ch"),
+        ["dts_es_6_1_matrix"] = new("dts", "DTS-ES", "Matrix 6.1"),
+        ["dts_es_6_1_discrete"] = new("dts", "DTS-ES", "Discrete 6.1"),
+        ["dts_es_8ch_discrete"] = new("dts", "DTS-ES", "Discrete 8 ch"),
         ["dts_96_24"] = new("dts", "DTS 96/24"),
         ["dts_express"] = new("dts", "DTS Express"),
-        ["dts_unknown"] = new("dts", "DTS Digital Surround"),
-        ["dts"] = new("dts", "DTS Digital Surround"),
+        ["dts_unknown"] = new("dts", "DTS", "Digital Surround"),
+        ["dts"] = new("dts", "DTS", "Digital Surround"),
 
         // Uncompressed, music, and spatial formats
         ["lpcm"] = new("lpcm", "LPCM"),
         ["pcm"] = new("lpcm", "PCM"),
         ["linear_pcm"] = new("lpcm", "Linear PCM"),
         ["multichannel_pcm"] = new("lpcm", "Multichannel PCM"),
-        ["mpeg_2_aac"] = new("aac", "MPEG-2 AAC"),
-        ["mpeg_4_aac"] = new("aac", "MPEG-4 AAC"),
+        ["mpeg_2_aac"] = new("aac", "AAC", "MPEG-2"),
+        ["mpeg_4_aac"] = new("aac", "AAC", "MPEG-4"),
         ["aac"] = new("aac", "AAC"),
         ["dsd"] = new("dsd", "DSD"),
         ["360_reality_audio"] = new("360ra", "360 Reality Audio"),
@@ -97,26 +101,38 @@ public static class CodecTaxonomy
         return "idle";
     }
 
-    public static string FormatHumanReadable(string? rawCodec, string? channel = null)
+    /// <summary>Whether the value names a sound at all; the soundbar also reports "none" and "unknown".</summary>
+    public static bool IsPlaying(string? rawCodec) =>
+        Normalize(rawCodec) is not ("" or "none" or "no_audio" or "unknown");
+
+    public static CodecLabel Describe(string? rawCodec)
     {
         if (string.IsNullOrWhiteSpace(rawCodec))
-            return "Idle";
+            return new("Idle");
 
-        var clean = Normalize(rawCodec);
-        var name = CodecMap.TryGetValue(clean, out var info)
-            ? info.DisplayName
-            : rawCodec.Trim().ToUpperInvariant();
-
-        if (!string.IsNullOrWhiteSpace(channel))
-        {
-            var ch = channel.Trim();
-            if (!ch.EndsWith("ch", StringComparison.OrdinalIgnoreCase))
-                ch += " ch";
-            return $"{name} ({ch})";
-        }
-
-        return name;
+        return CodecMap.TryGetValue(Normalize(rawCodec), out var info)
+            ? new(info.Title, info.Detail)
+            : new(rawCodec.Trim().ToUpperInvariant());
     }
+
+    /// <summary>A channel layout with its unit, such as "7.1 ch"; null when none is reported.</summary>
+    public static string? FormatChannel(string? channel)
+    {
+        if (string.IsNullOrWhiteSpace(channel)) return null;
+        channel = channel.Trim();
+        return channel.EndsWith("ch", StringComparison.OrdinalIgnoreCase) ? channel : $"{channel} ch";
+    }
+
+    /// <summary>The format on one line, such as "Dolby Atmos · TrueHD · 7.1 ch".</summary>
+    public static string FormatHumanReadable(string? rawCodec, string? channel = null)
+    {
+        var label = Describe(rawCodec);
+        return JoinParts(label.Title, label.Detail, string.IsNullOrWhiteSpace(rawCodec) ? null : FormatChannel(channel));
+    }
+
+    /// <summary>Joins the parts that are there, the way every line about the sound is written.</summary>
+    public static string JoinParts(params string?[] parts) =>
+        string.Join(" · ", parts.Where(part => !string.IsNullOrEmpty(part)));
 
     private static string Normalize(string? rawCodec)
     {

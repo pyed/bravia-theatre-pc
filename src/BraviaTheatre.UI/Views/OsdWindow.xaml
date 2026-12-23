@@ -1,0 +1,110 @@
+<Window x:Class="BraviaTheatre.UI.Views.OsdWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:BraviaTheatre.UI.Controls"
+        Title="BRAVIA Theatre PC volume"
+        ThemeMode="System"
+        SizeToContent="WidthAndHeight"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+        FontFamily="Segoe UI Variable Text, Segoe UI"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        Focusable="False"
+        IsHitTestVisible="False"
+        ResizeMode="NoResize"
+        WindowStartupLocation="Manual"
+        Left="-32000"
+        Top="-32000"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Display">
+
+    <!-- Drawn by the app instead of acrylic: only then can the whole panel fade, and clicks go
+         through it to whatever is underneath. -->
+    <Border x:Name="RootBorder"
+            Height="48"
+            MinWidth="192"
+            Opacity="0"
+            Padding="16,0"
+            Background="{DynamicResource SolidBackgroundFillColorTertiaryBrush}"
+            BorderBrush="{DynamicResource ControlStrokeColorSecondaryBrush}"
+            BorderThickness="1"
+            CornerRadius="8">
+        <Border.RenderTransform>
+            <TranslateTransform x:Name="Rise"/>
+        </Border.RenderTransform>
+        <Grid>
+            <Grid x:Name="LevelPanel">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="144"/>
+                    <ColumnDefinition Width="32"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="IconSpeakerWaves" Text="&#xE995;" Style="{StaticResource IconGlyph}" FontSize="18" Opacity="0.3"/>
+                <TextBlock x:Name="IconSpeaker" Text="&#xE995;" Style="{StaticResource IconGlyph}" FontSize="18"/>
+                <controls:LevelSlider x:Name="LevelBar"
+                                      Grid.Column="1"
+                                      Height="16"
+                                      Margin="12,0,8,0"
+                                      Maximum="100"
+                                      ShowsThumb="False"
+                                      Foreground="{DynamicResource AccentFillColorDefaultBrush}"
+                                      Background="{DynamicResource ControlStrongFillColorDisabledBrush}">
+                    <controls:LevelSlider.Template>
+                        <ControlTemplate TargetType="controls:LevelSlider"/>
+                    </controls:LevelSlider.Template>
+                </controls:LevelSlider>
+                <TextBlock x:Name="TxtLevel"
+                           Grid.Column="2"
+                           Text="34"
+                           FontSize="14"
+                           FontWeight="SemiBold"
+                           Typography.NumeralAlignment="Tabular"
+                           TextAlignment="Right"
+                           VerticalAlignment="Center"
+                           Margin="0,0,0,1"/>
+            </Grid>
+
+            <StackPanel x:Name="MessagePanel"
+                        Orientation="Horizontal"
+                        HorizontalAlignment="Center"
+                        Visibility="Collapsed">
+                <TextBlock x:Name="PowerIcon" Text="&#xE7E8;" Style="{StaticResource IconGlyph}" FontSize="18" Margin="0,0,12,0"/>
+                <Canvas x:Name="NightModeIcon" Width="24" Height="24" Margin="0,0,10,0">
+                    <Path Stroke="{DynamicResource TextFillColorPrimaryBrush}" StrokeThickness="1.8" StrokeLineJoin="Round"
+                          Data="{StaticResource NightModeGeometry}"/>
+                </Canvas>
+                <Canvas x:Name="SoundFieldIcon" Width="24" Height="24" Margin="0,0,10,0">
+                    <Path Stroke="{DynamicResource TextFillColorPrimaryBrush}" StrokeThickness="1.8"
+                          StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                          Data="{StaticResource SoundFieldWavesGeometry}"/>
+                    <Path Stroke="{DynamicResource TextFillColorPrimaryBrush}" StrokeThickness="1.8"
+                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                          Data="{StaticResource SoundFieldNoteGeometry}"/>
+                    <Path Fill="{DynamicResource TextFillColorPrimaryBrush}" Data="{StaticResource SoundFieldNoteHeadGeometry}"/>
+                </Canvas>
+                <Canvas x:Name="VoiceModeIcon" Width="24" Height="24" Margin="0,0,10,0">
+                    <Path Stroke="{DynamicResource TextFillColorPrimaryBrush}" StrokeThickness="1.8" StrokeLineJoin="Round"
+                          Data="{StaticResource VoiceBubbleGeometry}"/>
+                    <Path Stroke="{DynamicResource TextFillColorPrimaryBrush}" StrokeThickness="1.8"
+                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                          Data="{StaticResource VoiceNoteGeometry}"/>
+                    <Path Fill="{DynamicResource TextFillColorPrimaryBrush}" Data="{StaticResource VoiceNoteHeadGeometry}"/>
+                </Canvas>
+                <Image x:Name="ImgFormat" Width="28" Height="28" Margin="-2,0,10,0"
+                       RenderOptions.BitmapScalingMode="HighQuality"/>
+                <TextBlock x:Name="TxtMessage" Text="Night mode" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                <TextBlock x:Name="TxtMessageDetail"
+                           Text="On"
+                           FontSize="14"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                           VerticalAlignment="Center"
+                           Margin="8,0,0,0"/>
+            </StackPanel>
+        </Grid>
+    </Border>
+</Window>

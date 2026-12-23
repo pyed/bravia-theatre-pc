@@ -184,6 +184,22 @@ public class FlyoutPresentationTests
         Assert.False(presentation.ShowDeviceAssociationPrompt);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("none")]
+    [InlineData("no_audio")]
+    [InlineData("unknown")]
+    public void SoundbarPlayingNothingIsIdleEverywhere(string? codec)
+    {
+        var presentation = SoundbarUiPresentationFactory.Create(
+            SoundbarState.Disconnected with { Connected = true, Power = true, Volume = 20, Codec = codec });
+
+        Assert.Equal("Idle", presentation.Title);
+        Assert.Null(presentation.Detail);
+        Assert.Equal("Idle", presentation.TrayMenuHeader);
+        Assert.Equal("BRAVIA Theatre\nIdle\nVolume 20", presentation.TrayTooltip);
+    }
+
     [Fact]
     public void LaterDistinctTrayClickReopensWhileClosing()
     {

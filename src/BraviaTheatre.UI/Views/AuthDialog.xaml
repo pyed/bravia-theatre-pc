@@ -2,6 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
+        xmlns:controls="clr-namespace:BraviaTheatre.UI.Controls"
         Title="Sony account sign-in — BRAVIA Theatre PC"
         ThemeMode="System"
         Width="600"
@@ -44,27 +45,25 @@
                             BorderThickness="1"
                             CornerRadius="8"
                             ClipToBounds="True">
-                        <wv2:WebView2 x:Name="AuthWebView"/>
+                        <wv2:WebView2 x:Name="AuthWebView" Visibility="Hidden"/>
                     </Border>
 
-                    <Border x:Name="OverlayProgress"
-                            Background="{DynamicResource SmokeFillColorDefaultBrush}"
-                            CornerRadius="8"
-                            Visibility="Visible">
-                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="24">
-                            <ProgressBar IsIndeterminate="True" Width="200" Height="4" Margin="0,0,0,18"/>
-                            <TextBlock x:Name="TxtProgressStatus"
-                                       Text="Loading Sony sign-in…"
-                                       FontWeight="SemiBold"
-                                       FontSize="14"
-                                       TextAlignment="Center"/>
-                            <TextBlock Text="Sign in to your Sony BRAVIA Connect account"
-                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                       FontSize="12"
-                                       TextAlignment="Center"
-                                       Margin="0,5,0,0"/>
-                        </StackPanel>
-                    </Border>
+                    <!-- Shown only while the browser is hidden: that one is always in front (see ShowProgress). -->
+                    <StackPanel x:Name="ProgressPanel" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="24">
+                        <controls:BusyRing Width="32" Height="32" Margin="0,0,0,18"
+                                           Stroke="{DynamicResource AccentFillColorDefaultBrush}"/>
+                        <TextBlock x:Name="TxtProgressStatus"
+                                   Text="Loading Sony sign-in…"
+                                   FontWeight="SemiBold"
+                                   FontSize="14"
+                                   TextAlignment="Center"
+                                   AutomationProperties.LiveSetting="Polite"/>
+                        <TextBlock x:Name="TxtProgressHint"
+                                   Text="Use your account from the BRAVIA Connect app"
+                                   Style="{StaticResource CaptionText}"
+                                   TextAlignment="Center"
+                                   Margin="0,4,0,0"/>
+                    </StackPanel>
                 </Grid>
 
                 <Grid x:Name="PanelManualMode" Visibility="Collapsed">
@@ -135,13 +134,13 @@
                             IsCancel="True"
                             MinWidth="86"
                             Height="34"
-                            Margin="0,0,8,0"
                             Click="BtnCancel_Click"/>
                     <Button x:Name="BtnManualComplete"
                             Content="Complete and connect"
                             IsDefault="True"
                             MinWidth="150"
                             Height="34"
+                            Margin="8,0,0,0"
                             Style="{StaticResource AccentButton}"
                             Visibility="Collapsed"
                             Click="BtnComplete_Click"/>

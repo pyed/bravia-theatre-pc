@@ -19,12 +19,12 @@ public sealed class GlobalHotkeyService : IDisposable
     private const uint MOD_WIN = 0x0008;
     private const uint MOD_NOREPEAT = 0x4000;
 
-    private const int HOTKEY_VOL_UP = 9001;
-    private const int HOTKEY_VOL_DOWN = 9002;
-    private const int HOTKEY_MUTE = 9003;
-    private const int HOTKEY_SOUND_FIELD = 9004;
-    private const int HOTKEY_VOICE_MODE = 9005;
-    private const int HOTKEY_NIGHT_MODE = 9006;
+    internal const int HOTKEY_VOL_UP = 9001;
+    internal const int HOTKEY_VOL_DOWN = 9002;
+    internal const int HOTKEY_MUTE = 9003;
+    internal const int HOTKEY_SOUND_FIELD = 9004;
+    internal const int HOTKEY_VOICE_MODE = 9005;
+    internal const int HOTKEY_NIGHT_MODE = 9006;
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
@@ -33,13 +33,19 @@ public sealed class GlobalHotkeyService : IDisposable
     private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
     private readonly BraviaEngine _engine;
+    private readonly Action<OsdSubject>? _performed;
+    private readonly VolumeKeyRepeat _volumeKeys = new();
     private readonly HashSet<int> _registeredIds = new();
     private HwndSource? _hwndSource;
     private AppSettings? _registeredSettings;
+    private bool _isSuspended;
 
-    public GlobalHotkeyService(BraviaEngine engine)
+    /// <param name="engine">Carries out the shortcuts.</param>
+    /// <param name="performed">Called after each shortcut, whether or not the soundbar could follow it.</param>
+    public GlobalHotkeyService(BraviaEngine engine, Action<OsdSubject>? performed = null)
     {
         _engine = engine;
+        _performed = performed;
     }
 
     public static HotkeyOperationResult ValidateSettings(AppSettings settings)
@@ -75,6 +81,7 @@ public sealed class GlobalHotkeyService : IDisposable
         if (!validation.Success) return validation;
 
         var previous = _registeredSettings;
+        _isSuspended = false;
         UnregisterCore(clearSnapshot: false);
 
         if (!settings.EnableGlobalHotkeys)
@@ -118,7 +125,7 @@ public sealed class GlobalHotkeyService : IDisposable
             {
                 if (string.IsNullOrWhiteSpace(binding.Value)) continue;
                 TryParseHotkey(binding.Value, out var modifiers, out var key);
-                if (!RegisterHotKey(hwnd, binding.Id, modifiers, key))
+                if (!RegisterHotKey(hwnd, binding.Id, RegisteredModifiers(binding.Id, modifiers), key))
                 {
                     var error = Marshal.GetLastWin32Error();
                     return new HotkeyOperationResult(false,
@@ -201,6 +208,29 @@ public sealed class GlobalHotkeyService : IDisposable
 
     public void Unregister() => UnregisterCore(clearSnapshot: true);
 
+    /// <summary>
+    /// Lets go of the shortcuts while the user records one in Settings: Windows carries out a
+    /// registered combination and never delivers its keys.
+    /// </summary>
+    public void Suspend()
+    {
+        if (_isSuspended || _registeredSettings == null) return;
+        _isSuspended = true;
+        UnregisterCore(clearSnapshot: false);
+    }
+
+    /// <summary>Takes the shortcuts back after <see cref="Suspend"/>; null when there was nothing to do.</summary>
+    public HotkeyOperationResult? Resume()
+    {
+        if (!_isSuspended) return null;
+        _isSuspended = false;
+        if (_registeredSettings == null) return null;
+
+        var result = RegisterCore(_registeredSettings);
+        if (!result.Success) Unregister();
+        return result;
+    }
+
     private void UnregisterCore(bool clearSnapshot)
     {
         if (_hwndSource != null)
@@ -216,36 +246,50 @@ public sealed class GlobalHotkeyService : IDisposable
         if (clearSnapshot) _registeredSettings = null;
     }
 
+    // A held volume shortcut keeps going, as the keyboard's own volume keys do. A held toggle must
+    // not flip back and forth.
+    internal static uint RegisteredModifiers(int id, uint modifiers) =>
+        id is HOTKEY_VOL_UP or HOTKEY_VOL_DOWN ? modifiers & ~MOD_NOREPEAT : modifiers;
+
     private IntPtr HwndHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (msg != WM_HOTKEY) return IntPtr.Zero;
+        if (msg == WM_HOTKEY) handled = Perform(wParam.ToInt32(), Environment.TickCount64);
+        return IntPtr.Zero;
+    }
 
-        handled = true;
-        switch (wParam.ToInt32())
+    internal bool Perform(int id, long nowMilliseconds)
+    {
+        OsdSubject subject;
+        switch (id)
         {
-            case HOTKEY_VOL_UP:
-                _ = _engine.SetVolumeAsync(Math.Clamp(_engine.CurrentState.Volume + 2, 0, 100));
-                break;
-            case HOTKEY_VOL_DOWN:
-                _ = _engine.SetVolumeAsync(Math.Clamp(_engine.CurrentState.Volume - 2, 0, 100));
+            case HOTKEY_VOL_UP or HOTKEY_VOL_DOWN:
+                var steps = _volumeKeys.Next(id == HOTKEY_VOL_UP ? 1 : -1, nowMilliseconds);
+                if (steps == 0) return true;
+                _ = _engine.StepVolumeAsync(steps);
+                subject = OsdSubject.Volume;
                 break;
             case HOTKEY_MUTE:
                 _ = _engine.ToggleMuteAsync();
+                subject = OsdSubject.Mute;
                 break;
             case HOTKEY_SOUND_FIELD:
                 _ = _engine.ToggleSoundFieldAsync();
+                subject = OsdSubject.SoundField;
                 break;
             case HOTKEY_VOICE_MODE:
                 _ = _engine.ToggleVoiceModeAsync();
+                subject = OsdSubject.VoiceMode;
                 break;
             case HOTKEY_NIGHT_MODE:
                 _ = _engine.ToggleNightModeAsync();
+                subject = OsdSubject.NightMode;
                 break;
             default:
-                handled = false;
-                break;
+                return false;
         }
-        return IntPtr.Zero;
+
+        _performed?.Invoke(subject);
+        return true;
     }
 
     private static IReadOnlyList<(int Id, string Name, string Value)> GetBindings(AppSettings settings) =>

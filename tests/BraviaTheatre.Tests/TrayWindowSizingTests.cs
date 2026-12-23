@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using BraviaTheatre.Core.Auth;
 using BraviaTheatre.Core.Engine;
+using BraviaTheatre.Core.Models;
 using BraviaTheatre.UI.Models;
 using BraviaTheatre.UI.Views;
 
@@ -18,7 +19,7 @@ public class TrayWindowSizingTests(WpfApplicationFixture wpf)
     public void FlyoutTakesItsWidthFromItsContent() => wpf.Run(() =>
     {
         using var engine = new BraviaEngine(new SonyCredentials(), "test-host");
-        var flyout = new FlyoutWindow(engine, new AppSettings(), static () => { }, static () => { });
+        var flyout = new FlyoutWindow(engine, new AppSettings(), static () => { }, static () => { }, static () => { });
         try
         {
             Assert.Equal(SizeToContent.WidthAndHeight, flyout.SizeToContent);
@@ -52,6 +53,7 @@ public class TrayWindowSizingTests(WpfApplicationFixture wpf)
     {
         // Alt+F4 on the focused menu closed it for good, and the next right-click threw.
         var menu = NewMenu();
+        menu.ShowActivated = false;
         try
         {
             menu.Show();
@@ -67,6 +69,34 @@ public class TrayWindowSizingTests(WpfApplicationFixture wpf)
         }
     });
 
+    [Theory]
+    [InlineData(true, true, false, "Mute", "Turn off")]
+    [InlineData(true, true, true, "Unmute", "Turn off")]
+    [InlineData(true, false, false, null, "Turn on")]
+    [InlineData(false, false, false, null, null)]
+    public void TrayMenuOffersOnlyWhatWorksNow(bool connected, bool power, bool mute, string? muteRow, string? powerRow) => wpf.Run(() =>
+    {
+        var menu = NewMenu();
+        try
+        {
+            menu.UpdateState(new SoundbarState { Connected = connected, Power = power, Mute = mute });
+
+            var rows = Assert.IsType<StackPanel>(menu.FindName("SoundbarRows"));
+            Assert.Equal(muteRow, ShownRow("BtnMute"));
+            Assert.Equal(powerRow, ShownRow("BtnPower"));
+
+            string? ShownRow(string name)
+            {
+                var row = Assert.IsType<Button>(menu.FindName(name));
+                return rows.Visibility == Visibility.Visible && row.Visibility == Visibility.Visible ? (string)row.Content : null;
+            }
+        }
+        finally
+        {
+            menu.CloseForShutdown();
+        }
+    });
+
     private static TrayMenuWindow NewMenu() =>
-        new(static () => { }, static () => { }, static () => { }, static () => { });
+        new(static () => { }, static () => { }, static () => { }, static () => { }, static () => { }, static () => { });
 }

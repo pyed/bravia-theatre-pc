@@ -1,17 +1,19 @@
 <Window x:Class="BraviaTheatre.UI.Views.SettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:BraviaTheatre.UI.Controls"
         Title="Settings — BRAVIA Theatre PC"
         ThemeMode="System"
         Width="860"
         Height="650"
-        MinWidth="760"
-        MinHeight="570"
+        MinWidth="720"
+        MinHeight="480"
         WindowStyle="SingleBorderWindow"
         AllowsTransparency="False"
         Background="Transparent"
         Foreground="{DynamicResource TextFillColorPrimaryBrush}"
         FontFamily="Segoe UI Variable Text, Segoe UI"
+        FontSize="14"
         WindowStartupLocation="CenterScreen"
         ResizeMode="CanResize"
         UseLayoutRounding="True"
@@ -19,75 +21,271 @@
         TextOptions.TextFormattingMode="Display">
 
     <Window.Resources>
-        <Style x:Key="PageTitle" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="24"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-        </Style>
-
         <Style x:Key="SectionHeading" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="14"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Margin" Value="2,0,0,8"/>
+            <Setter Property="Margin" Value="1,20,0,8"/>
         </Style>
 
-        <Style x:Key="RowTitle" TargetType="TextBlock">
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
+        <Style x:Key="RowDescription" TargetType="TextBlock" BasedOn="{StaticResource CaptionText}">
+            <Setter Property="Margin" Value="0,1,0,0"/>
+            <Style.Triggers>
+                <Trigger Property="Text" Value="">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                </Trigger>
+            </Style.Triggers>
         </Style>
 
-        <Style x:Key="HotkeyBox" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
-            <Setter Property="Height" Value="32"/>
-            <Setter Property="Width" Value="184"/>
-            <Setter Property="FontFamily" Value="Cascadia Mono, Consolas"/>
-            <Setter Property="FontSize" Value="11"/>
-            <Setter Property="TextAlignment" Value="Center"/>
-            <Setter Property="VerticalContentAlignment" Value="Center"/>
-            <Setter Property="IsReadOnly" Value="True"/>
-            <Setter Property="ToolTip" Value="Select and press the shortcut you want to use"/>
+        <Style x:Key="RowCard" TargetType="Border" BasedOn="{StaticResource SettingsCard}">
+            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="Padding" Value="16,12"/>
+            <Setter Property="Margin" Value="0,0,0,4"/>
+        </Style>
+
+        <Style x:Key="RowGlyph" TargetType="TextBlock" BasedOn="{StaticResource IconGlyph}">
+            <Setter Property="FontSize" Value="18"/>
+            <Setter Property="Width" Value="18"/>
+            <Setter Property="Margin" Value="2,0,18,0"/>
+        </Style>
+
+        <Style TargetType="controls:SettingRow">
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="controls:SettingRow">
+                        <Border Style="{StaticResource RowCard}">
+                            <DockPanel>
+                                <TextBlock Text="{TemplateBinding Glyph}" Style="{StaticResource RowGlyph}"/>
+                                <ContentPresenter DockPanel.Dock="Right" VerticalAlignment="Center" Margin="20,0,0,0"/>
+                                <StackPanel VerticalAlignment="Center">
+                                    <ContentPresenter ContentSource="Header"/>
+                                    <TextBlock Text="{TemplateBinding Description}" Style="{StaticResource RowDescription}"/>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style TargetType="controls:ToggleSwitch">
+            <Setter Property="FocusVisualStyle" Value="{DynamicResource DefaultControlFocusVisualStyle}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}"/>
+            <Setter Property="AutomationProperties.HelpText" Value="{Binding Description, RelativeSource={RelativeSource Self}}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="controls:ToggleSwitch">
+                        <Border x:Name="Card" Style="{StaticResource RowCard}">
+                            <DockPanel>
+                                <TextBlock Text="{TemplateBinding Glyph}" Style="{StaticResource RowGlyph}"/>
+                                <Grid DockPanel.Dock="Right" Width="40" Height="20" VerticalAlignment="Center" Margin="20,0,0,0">
+                                    <Border x:Name="Track"
+                                            Background="{DynamicResource ControlAltFillColorSecondaryBrush}"
+                                            BorderBrush="{DynamicResource ControlStrongStrokeColorDefaultBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="10"/>
+                                    <Border x:Name="Thumb"
+                                            Width="12"
+                                            Height="12"
+                                            Margin="4,0,0,0"
+                                            HorizontalAlignment="Left"
+                                            Background="{DynamicResource TextFillColorSecondaryBrush}"
+                                            CornerRadius="6">
+                                        <Border.RenderTransform>
+                                            <TranslateTransform x:Name="PART_Thumb"/>
+                                        </Border.RenderTransform>
+                                    </Border>
+                                </Grid>
+                                <TextBlock x:Name="State"
+                                           DockPanel.Dock="Right"
+                                           Text="Off"
+                                           VerticalAlignment="Center"
+                                           Margin="20,0,-8,0"/>
+                                <StackPanel VerticalAlignment="Center">
+                                    <ContentPresenter/>
+                                    <TextBlock x:Name="Caption" Text="{TemplateBinding Description}" Style="{StaticResource RowDescription}"/>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Card" Property="Background" Value="{DynamicResource ControlFillColorSecondaryBrush}"/>
+                                <Setter TargetName="Thumb" Property="Width" Value="14"/>
+                                <Setter TargetName="Thumb" Property="Height" Value="14"/>
+                                <Setter TargetName="Thumb" Property="CornerRadius" Value="7"/>
+                                <Setter TargetName="Thumb" Property="Margin" Value="3,0,0,0"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Card" Property="Background" Value="{DynamicResource ControlFillColorTertiaryBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="State" Property="Text" Value="On"/>
+                                <Setter TargetName="Track" Property="Background" Value="{DynamicResource AccentFillColorDefaultBrush}"/>
+                                <Setter TargetName="Track" Property="BorderBrush" Value="Transparent"/>
+                                <Setter TargetName="Thumb" Property="Background" Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Foreground" Value="{DynamicResource TextFillColorDisabledBrush}"/>
+                                <Setter TargetName="Caption" Property="Foreground" Value="{DynamicResource TextFillColorDisabledBrush}"/>
+                                <Setter TargetName="Track" Property="Background" Value="Transparent"/>
+                                <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource ControlStrongStrokeColorDisabledBrush}"/>
+                                <Setter TargetName="Thumb" Property="Background" Value="{DynamicResource TextFillColorDisabledBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style TargetType="controls:ShortcutBox">
+            <Setter Property="MinWidth" Value="180"/>
+            <Setter Property="Height" Value="34"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="ToolTip" Value="Select, then press the new shortcut. Backspace clears it."/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="controls:ShortcutBox">
+                        <Border x:Name="Surface"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="4"
+                                Padding="6,0">
+                            <Grid HorizontalAlignment="Right" VerticalAlignment="Center">
+                                <ItemsControl ItemsSource="{TemplateBinding KeyCaps}" Focusable="False">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <StackPanel Orientation="Horizontal"/>
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border MinWidth="24"
+                                                    Height="24"
+                                                    Margin="4,0,0,0"
+                                                    Padding="7,0"
+                                                    Background="{DynamicResource ControlFillColorDefaultBrush}"
+                                                    BorderBrush="{DynamicResource ControlStrokeColorSecondaryBrush}"
+                                                    BorderThickness="1,1,1,2"
+                                                    CornerRadius="4">
+                                                <TextBlock Text="{Binding}" FontSize="12"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <TextBlock x:Name="Empty"
+                                           Text="None"
+                                           FontSize="12"
+                                           Foreground="{DynamicResource TextFillColorTertiaryBrush}"
+                                           VerticalAlignment="Center"
+                                           Visibility="Collapsed"/>
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="Shortcut" Value="">
+                                <Setter TargetName="Empty" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Surface" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Surface" Property="Background" Value="{DynamicResource ControlFillColorInputActiveBrush}"/>
+                                <Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}"/>
+                                <Setter TargetName="Empty" Property="Text" Value="Press a shortcut"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Foreground" Value="{DynamicResource TextFillColorDisabledBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- A line inside a card that holds several. -->
+        <Style x:Key="ShortcutRow" TargetType="controls:SettingRow">
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="BorderThickness" Value="0,1,0,0"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="controls:SettingRow">
+                        <Border BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                Height="46">
+                            <DockPanel Margin="16,0,10,0">
+                                <ContentPresenter DockPanel.Dock="Right" VerticalAlignment="Center"/>
+                                <ContentPresenter ContentSource="Header" VerticalAlignment="Center"/>
+                            </DockPanel>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Every page has the same width and starts at the same height, whatever is on it. -->
+        <Style x:Key="SettingsPage" TargetType="HeaderedContentControl">
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="HeaderedContentControl">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition MaxWidth="660"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Margin="28,18,28,20" VerticalAlignment="Top">
+                                    <TextBlock Text="{TemplateBinding Header}"
+                                               FontFamily="Segoe UI Variable Display, Segoe UI"
+                                               FontSize="26"
+                                               FontWeight="SemiBold"/>
+                                    <ContentPresenter/>
+                                </StackPanel>
+                            </Grid>
+                        </ScrollViewer>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
 
         <Style x:Key="NavigationTabItem" TargetType="TabItem">
-            <Setter Property="Height" Value="44"/>
-            <Setter Property="Margin" Value="8,2"/>
-            <Setter Property="Padding" Value="12,0"/>
-            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Height" Value="36"/>
+            <Setter Property="Margin" Value="8,0,8,4"/>
             <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}"/>
+            <Setter Property="FocusVisualStyle" Value="{DynamicResource DefaultControlFocusVisualStyle}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="TabItem">
-                        <Border x:Name="NavBackground"
-                                Background="Transparent"
-                                CornerRadius="5">
+                        <Border x:Name="NavBackground" Background="Transparent" CornerRadius="4">
                             <Grid>
                                 <Border x:Name="SelectionIndicator"
                                         Width="3"
                                         Height="16"
-                                        Margin="3,0,0,0"
                                         HorizontalAlignment="Left"
                                         VerticalAlignment="Center"
-                                        CornerRadius="2"
+                                        CornerRadius="1.5"
                                         Background="{DynamicResource AccentFillColorDefaultBrush}"
                                         Visibility="Collapsed"/>
-                                <ContentPresenter Margin="12,0,8,0"
-                                                  ContentSource="Header"
-                                                  HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                                  VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                                <StackPanel Orientation="Horizontal" Margin="12,0,8,0">
+                                    <TextBlock Text="{TemplateBinding Tag}" Style="{StaticResource IconGlyph}" Width="16" Margin="0,0,14,0"/>
+                                    <!-- The page inherits what is set on the tab itself, so the weight of a
+                                         selected name goes here: it used to make every page semibold. -->
+                                    <ContentPresenter x:Name="HeaderHost" ContentSource="Header" VerticalAlignment="Center"/>
+                                </StackPanel>
                             </Grid>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="NavBackground" Property="Background"
-                                        Value="{DynamicResource SubtleFillColorSecondaryBrush}"/>
+                                <Setter TargetName="NavBackground" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}"/>
                             </Trigger>
                             <Trigger Property="IsSelected" Value="True">
-                                <Setter TargetName="NavBackground" Property="Background"
-                                        Value="{DynamicResource SubtleFillColorTertiaryBrush}"/>
+                                <Setter TargetName="NavBackground" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}"/>
                                 <Setter TargetName="SelectionIndicator" Property="Visibility" Value="Visible"/>
-                                <Setter Property="FontWeight" Value="SemiBold"/>
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter Property="Opacity" Value="0.55"/>
+                                <Setter TargetName="HeaderHost" Property="TextElement.FontWeight" Value="SemiBold"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -96,8 +294,6 @@
         </Style>
 
         <Style x:Key="NavigationTabControl" TargetType="TabControl">
-            <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="Background" Value="Transparent"/>
             <Setter Property="TabStripPlacement" Value="Left"/>
             <Setter Property="ItemContainerStyle" Value="{StaticResource NavigationTabItem}"/>
             <Setter Property="Template">
@@ -108,15 +304,17 @@
                                 <ColumnDefinition Width="196"/>
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
-                            <Border BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
-                                    BorderThickness="0,0,1,0">
-                                <TabPanel IsItemsHost="True"
-                                          Margin="0,14,0,0"
-                                          KeyboardNavigation.TabNavigation="Local"/>
-                            </Border>
-                            <ContentPresenter x:Name="PART_SelectedContentHost"
-                                              Grid.Column="1"
-                                              ContentSource="SelectedContent"/>
+                            <!-- Not a TabPanel: that one leaves no room for the margins between the tabs. -->
+                            <StackPanel IsItemsHost="True"
+                                        Margin="0,16,0,0"
+                                        VerticalAlignment="Top"
+                                        KeyboardNavigation.TabNavigation="Once"
+                                        KeyboardNavigation.DirectionalNavigation="Contained"/>
+                            <TextBlock Text="{TemplateBinding Tag}"
+                                       Style="{StaticResource CaptionText}"
+                                       VerticalAlignment="Bottom"
+                                       Margin="20,0,8,16"/>
+                            <ContentPresenter x:Name="PART_SelectedContentHost" Grid.Column="1" ContentSource="SelectedContent"/>
                         </Grid>
                     </ControlTemplate>
                 </Setter.Value>
@@ -127,328 +325,190 @@
     <Border Background="{DynamicResource LayerOnMicaBaseAltFillColorDefaultBrush}">
         <Grid>
             <Grid.RowDefinitions>
-                <RowDefinition Height="78"/>
                 <RowDefinition Height="*"/>
                 <RowDefinition Height="64"/>
             </Grid.RowDefinitions>
 
-            <Grid Margin="24,0">
-                <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="Settings" FontSize="28" FontWeight="SemiBold"/>
-                    <TextBlock Text="BRAVIA Theatre PC preferences"
-                               Style="{StaticResource CaptionText}"
-                               Margin="0,3,0,0"/>
-                </StackPanel>
-                <TextBlock x:Name="TxtAppVersion"
-                           HorizontalAlignment="Right"
-                           VerticalAlignment="Center"
-                           Style="{StaticResource CaptionText}"
-                           Text="BRAVIA Theatre PC"/>
-            </Grid>
+            <TabControl x:Name="Pages" Style="{StaticResource NavigationTabControl}">
+                <TabItem x:Name="PageGeneral" Header="General" Tag="&#xE713;">
+                    <HeaderedContentControl Header="General" Style="{StaticResource SettingsPage}">
+                        <StackPanel>
+                            <TextBlock Text="App" Style="{StaticResource SectionHeading}"/>
+                            <controls:ToggleSwitch x:Name="ChkStartWithWindows"
+                                                   Glyph="&#xE7E8;"
+                                                   Content="Start when I sign in to Windows"
+                                                   Description="The app starts quietly in the system tray."/>
+                            <TextBlock x:Name="TxtAutoStartOtherCopy"
+                                       Style="{StaticResource CaptionText}"
+                                       Foreground="{DynamicResource SystemFillColorCautionBrush}"
+                                       Visibility="Collapsed"
+                                       Margin="55,0,16,8"/>
+                            <controls:SettingRow Glyph="&#xE75B;"
+                                                 Header="Keep the icon next to the clock"
+                                                 Description="Windows decides whether it stays visible or moves under the arrow.">
+                                <Button Content="Taskbar settings" Padding="12,5" Click="BtnOpenTaskbarSettings_Click"/>
+                            </controls:SettingRow>
 
-            <TabControl Grid.Row="1"
-                        Style="{StaticResource NavigationTabControl}"
-                        SelectedIndex="0">
-                <TabItem AutomationProperties.Name="General">
-                    <TabItem.Header>
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16"
-                                       Width="28" VerticalAlignment="Center"/>
-                            <TextBlock Text="General" VerticalAlignment="Center"/>
+                            <TextBlock Text="Controls" Style="{StaticResource SectionHeading}"/>
+                            <controls:ToggleSwitch x:Name="ChkTrayWheelVolume"
+                                                   Glyph="&#xE962;"
+                                                   Content="Change the volume over the tray icon"
+                                                   Description="Turn the mouse wheel while pointing at it. A middle click mutes."/>
+                            <controls:ToggleSwitch x:Name="ChkShowRearSpeaker"
+                                                   Glyph="&#xE7F5;"
+                                                   Content="Rear speaker level"
+                                                   Description="Adds a slider for optional rear speakers to the quick controls."/>
+
+                            <TextBlock Text="On-screen display" Style="{StaticResource SectionHeading}"/>
+                            <controls:ToggleSwitch x:Name="ChkShowOnScreenDisplay"
+                                                   Glyph="&#xE7F4;"
+                                                   Content="Show changes on screen"
+                                                   Description="Briefly, after a shortcut or a change over the tray icon."/>
+                            <controls:ToggleSwitch x:Name="ChkAnnounceFormat"
+                                                   Glyph="&#xE8D6;"
+                                                   Content="Announce the sound format"
+                                                   Description="For example when a film starts in Dolby Atmos."
+                                                   IsEnabled="{Binding IsChecked, ElementName=ChkShowOnScreenDisplay}"/>
                         </StackPanel>
-                    </TabItem.Header>
-                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                        <StackPanel Margin="28,22,28,28" MaxWidth="620" HorizontalAlignment="Left">
-                            <TextBlock Text="General" Style="{StaticResource PageTitle}"/>
-                            <TextBlock Text="Choose how the app starts, appears, and exposes optional controls."
-                                       Style="{StaticResource CaptionText}" Margin="0,4,0,22"/>
-
-                            <TextBlock Text="App behavior" Style="{StaticResource SectionHeading}"/>
-                            <Border Style="{StaticResource SettingsCard}" Margin="0,0,0,20">
-                                <StackPanel>
-                                    <CheckBox x:Name="ChkStartWithWindows"
-                                              Content="Start BRAVIA Theatre PC when I sign in"
-                                              FontWeight="SemiBold"/>
-                                    <TextBlock Text="The controller starts quietly in the system tray."
-                                               Style="{StaticResource CaptionText}" Margin="24,4,0,0"/>
-                                    <TextBlock x:Name="TxtAutoStartOtherCopy"
-                                               Style="{StaticResource CaptionText}"
-                                               Foreground="{DynamicResource SystemFillColorCautionBrush}"
-                                               Visibility="Collapsed"
-                                               Margin="24,4,0,0"/>
-
-                                    <Separator Margin="0,14"/>
-
-                                    <DockPanel LastChildFill="True">
-                                        <Button DockPanel.Dock="Right"
-                                                Content="Taskbar settings"
-                                                Padding="12,5"
-                                                Margin="16,0,0,0"
-                                                VerticalAlignment="Center"
-                                                Click="BtnOpenTaskbarSettings_Click"/>
-                                        <StackPanel>
-                                            <TextBlock Text="Tray icon placement" Style="{StaticResource RowTitle}"/>
-                                            <TextBlock Text="Windows decides whether the icon stays next to the clock or under the hidden-icons arrow."
-                                                       Style="{StaticResource CaptionText}" Margin="0,4,0,0"/>
-                                        </StackPanel>
-                                    </DockPanel>
-                                </StackPanel>
-                            </Border>
-
-                            <TextBlock Text="Quick controls" Style="{StaticResource SectionHeading}"/>
-                            <Border Style="{StaticResource SettingsCard}">
-                                <StackPanel>
-                                    <CheckBox x:Name="ChkShowRearSpeaker"
-                                              Content="Show rear speaker level in the flyout"
-                                              FontWeight="SemiBold"/>
-                                    <TextBlock Text="For compatible optional rear speakers. Sony exposes a relative −10 to +10 level in steps of one; 0 is neutral."
-                                               Style="{StaticResource CaptionText}" Margin="24,4,0,0"/>
-                                </StackPanel>
-                            </Border>
-                        </StackPanel>
-                    </ScrollViewer>
+                    </HeaderedContentControl>
                 </TabItem>
 
-                <TabItem AutomationProperties.Name="Shortcuts">
-                    <TabItem.Header>
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="&#xE765;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16"
-                                       Width="28" VerticalAlignment="Center"/>
-                            <TextBlock Text="Shortcuts" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </TabItem.Header>
-                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                        <StackPanel Margin="28,22,28,28" MaxWidth="620" HorizontalAlignment="Left">
-                            <DockPanel Margin="0,0,0,4">
-                                <Button DockPanel.Dock="Right"
-                                        Content="Reset defaults"
-                                        Padding="11,5"
-                                        Margin="16,0,0,0"
-                                        Click="BtnResetHotkeys_Click"/>
-                                <TextBlock Text="Keyboard shortcuts" Style="{StaticResource PageTitle}"/>
-                            </DockPanel>
-                            <TextBlock Text="Control the soundbar from any app. Select a shortcut field, then press the new key combination."
-                                       Style="{StaticResource CaptionText}" Margin="0,0,0,22"/>
-
-                            <Border Style="{StaticResource SettingsCard}" Margin="0,0,0,12">
+                <TabItem x:Name="PageShortcuts" Header="Shortcuts" Tag="&#xE765;">
+                    <HeaderedContentControl Header="Keyboard shortcuts" Style="{StaticResource SettingsPage}">
+                        <StackPanel>
+                            <TextBlock Text="Control the soundbar from any app. Select a shortcut and press the new keys; Backspace clears it."
+                                       Style="{StaticResource CaptionText}"
+                                       Margin="0,4,0,16"/>
+                            <controls:ToggleSwitch x:Name="ChkEnableGlobalHotkeys"
+                                                   Glyph="&#xE765;"
+                                                   Content="Use keyboard shortcuts"/>
+                            <Border x:Name="ShortcutsCard"
+                                    Style="{StaticResource SettingsCard}"
+                                    CornerRadius="6"
+                                    Padding="0"
+                                    IsEnabled="{Binding IsChecked, ElementName=ChkEnableGlobalHotkeys}"
+                                    GotKeyboardFocus="ShortcutsCard_KeyboardFocusChanged"
+                                    LostKeyboardFocus="ShortcutsCard_KeyboardFocusChanged">
                                 <StackPanel>
-                                    <CheckBox x:Name="ChkEnableGlobalHotkeys"
-                                              Content="Enable global keyboard shortcuts"
-                                              FontWeight="SemiBold"/>
-                                    <TextBlock Text="Shortcuts remain available while the controller runs in the tray."
-                                               Style="{StaticResource CaptionText}" Margin="24,4,0,0"/>
+                                    <controls:SettingRow Header="Volume up" Style="{StaticResource ShortcutRow}" BorderThickness="0">
+                                        <controls:ShortcutBox x:Name="BoxVolumeUp" AutomationProperties.Name="Volume up shortcut"/>
+                                    </controls:SettingRow>
+                                    <controls:SettingRow Header="Volume down" Style="{StaticResource ShortcutRow}">
+                                        <controls:ShortcutBox x:Name="BoxVolumeDown" AutomationProperties.Name="Volume down shortcut"/>
+                                    </controls:SettingRow>
+                                    <controls:SettingRow Header="Mute" Style="{StaticResource ShortcutRow}">
+                                        <controls:ShortcutBox x:Name="BoxMute" AutomationProperties.Name="Mute shortcut"/>
+                                    </controls:SettingRow>
+                                    <controls:SettingRow Header="Night mode" Style="{StaticResource ShortcutRow}">
+                                        <controls:ShortcutBox x:Name="BoxNightMode" AutomationProperties.Name="Night mode shortcut"/>
+                                    </controls:SettingRow>
+                                    <controls:SettingRow Header="Sound field" Style="{StaticResource ShortcutRow}">
+                                        <controls:ShortcutBox x:Name="BoxSoundField" AutomationProperties.Name="Sound field shortcut"/>
+                                    </controls:SettingRow>
+                                    <controls:SettingRow Header="Voice mode" Style="{StaticResource ShortcutRow}">
+                                        <controls:ShortcutBox x:Name="BoxVoiceMode" AutomationProperties.Name="Voice mode shortcut"/>
+                                    </controls:SettingRow>
                                 </StackPanel>
                             </Border>
-
-                            <Border Style="{StaticResource SettingsCard}"
-                                    IsEnabled="{Binding IsChecked, ElementName=ChkEnableGlobalHotkeys}">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="44"/>
-                                        <RowDefinition Height="44"/>
-                                        <RowDefinition Height="44"/>
-                                        <RowDefinition Height="44"/>
-                                        <RowDefinition Height="44"/>
-                                        <RowDefinition Height="44"/>
-                                    </Grid.RowDefinitions>
-
-                                    <TextBlock Grid.Row="0" Text="Volume up" VerticalAlignment="Center"/>
-                                    <TextBox x:Name="TxtHotkeyVolUp" Grid.Row="0" Grid.Column="1"
-                                             Style="{StaticResource HotkeyBox}" PreviewKeyDown="HotkeyBox_PreviewKeyDown"
-                                             AutomationProperties.Name="Volume up shortcut"/>
-                                    <TextBlock Grid.Row="1" Text="Volume down" VerticalAlignment="Center"/>
-                                    <TextBox x:Name="TxtHotkeyVolDown" Grid.Row="1" Grid.Column="1"
-                                             Style="{StaticResource HotkeyBox}" PreviewKeyDown="HotkeyBox_PreviewKeyDown"
-                                             AutomationProperties.Name="Volume down shortcut"/>
-                                    <TextBlock Grid.Row="2" Text="Toggle mute" VerticalAlignment="Center"/>
-                                    <TextBox x:Name="TxtHotkeyMute" Grid.Row="2" Grid.Column="1"
-                                             Style="{StaticResource HotkeyBox}" PreviewKeyDown="HotkeyBox_PreviewKeyDown"
-                                             AutomationProperties.Name="Toggle mute shortcut"/>
-                                    <TextBlock Grid.Row="3" Text="Toggle sound field" VerticalAlignment="Center"/>
-                                    <TextBox x:Name="TxtHotkeySoundField" Grid.Row="3" Grid.Column="1"
-                                             Style="{StaticResource HotkeyBox}" PreviewKeyDown="HotkeyBox_PreviewKeyDown"
-                                             AutomationProperties.Name="Toggle sound field shortcut"/>
-                                    <TextBlock Grid.Row="4" Text="Toggle voice mode" VerticalAlignment="Center"/>
-                                    <TextBox x:Name="TxtHotkeyVoiceMode" Grid.Row="4" Grid.Column="1"
-                                             Style="{StaticResource HotkeyBox}" PreviewKeyDown="HotkeyBox_PreviewKeyDown"
-                                             AutomationProperties.Name="Toggle voice mode shortcut"/>
-                                    <TextBlock Grid.Row="5" Text="Toggle night mode" VerticalAlignment="Center"/>
-                                    <TextBox x:Name="TxtHotkeyNightMode" Grid.Row="5" Grid.Column="1"
-                                             Style="{StaticResource HotkeyBox}" PreviewKeyDown="HotkeyBox_PreviewKeyDown"
-                                             AutomationProperties.Name="Toggle night mode shortcut"/>
-                                </Grid>
-                            </Border>
+                            <Button Content="Reset to defaults"
+                                    HorizontalAlignment="Right"
+                                    Padding="12,5"
+                                    Margin="0,12,0,0"
+                                    IsEnabled="{Binding IsChecked, ElementName=ChkEnableGlobalHotkeys}"
+                                    Click="BtnResetHotkeys_Click"/>
                         </StackPanel>
-                    </ScrollViewer>
+                    </HeaderedContentControl>
                 </TabItem>
 
-                <TabItem AutomationProperties.Name="Connection">
-                    <TabItem.Header>
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="&#xE968;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16"
-                                       Width="28" VerticalAlignment="Center"/>
-                            <TextBlock Text="Connection" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </TabItem.Header>
-                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                        <StackPanel Margin="28,22,28,28" MaxWidth="620" HorizontalAlignment="Left">
-                            <TextBlock Text="Connection" Style="{StaticResource PageTitle}"/>
-                            <TextBlock Text="Use automatic discovery, or connect directly when your network requires it."
-                                       Style="{StaticResource CaptionText}" Margin="0,4,0,22"/>
-
+                <TabItem x:Name="PageConnection" Header="Connection" Tag="&#xE968;">
+                    <HeaderedContentControl Header="Connection" Style="{StaticResource SettingsPage}">
+                        <StackPanel>
                             <TextBlock Text="Soundbar" Style="{StaticResource SectionHeading}"/>
-                            <Border Style="{StaticResource SettingsCard}" Margin="0,0,0,20">
-                                <StackPanel>
-                                    <TextBlock Text="Connection override" Style="{StaticResource RowTitle}"/>
-                                    <TextBlock Text="Leave host empty for automatic discovery. Saving a change reconnects the controller."
-                                               Style="{StaticResource CaptionText}" Margin="0,4,0,12"/>
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="112"/>
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel Grid.Column="0" Margin="0,0,10,0">
-                                            <TextBlock Text="Host or IP address" Style="{StaticResource CaptionText}" Margin="0,0,0,5"/>
-                                            <TextBox x:Name="TxtStaticHost"
-                                                     Height="34"
-                                                     Padding="8,2"
-                                                     VerticalContentAlignment="Center"
-                                                     ToolTip="Optional soundbar hostname or IP address"
-                                                     AutomationProperties.Name="Static soundbar host"/>
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="1">
-                                            <TextBlock Text="Port" Style="{StaticResource CaptionText}" Margin="0,0,0,5"/>
-                                            <TextBox x:Name="TxtStaticPort"
-                                                     Height="34"
-                                                     Padding="8,2"
-                                                     VerticalContentAlignment="Center"
-                                                     ToolTip="Connection port"
-                                                     AutomationProperties.Name="Soundbar port"/>
-                                        </StackPanel>
-                                    </Grid>
-                                </StackPanel>
+                            <Border Style="{StaticResource RowCard}">
+                                <DockPanel>
+                                    <TextBlock Text="&#xE968;" Style="{StaticResource RowGlyph}" VerticalAlignment="Top" Margin="2,8,18,0"/>
+                                    <StackPanel>
+                                        <TextBlock Text="Address"/>
+                                        <TextBlock Text="The app finds the soundbar by itself. Enter its address only if your network prevents that."
+                                                   Style="{StaticResource RowDescription}"/>
+                                        <Grid Margin="0,12,0,2">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="112"/>
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Margin="0,0,10,0">
+                                                <TextBlock Text="Host name or IP address" Style="{StaticResource CaptionText}" Margin="0,0,0,5"/>
+                                                <TextBox x:Name="TxtStaticHost" AutomationProperties.Name="Soundbar host name or IP address"/>
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="1">
+                                                <TextBlock Text="Port" Style="{StaticResource CaptionText}" Margin="0,0,0,5"/>
+                                                <TextBox x:Name="TxtStaticPort" AutomationProperties.Name="Soundbar port"/>
+                                            </StackPanel>
+                                        </Grid>
+                                    </StackPanel>
+                                </DockPanel>
                             </Border>
 
                             <TextBlock Text="Sony account" Style="{StaticResource SectionHeading}"/>
-                            <Border Style="{StaticResource SettingsCard}">
-                                <DockPanel LastChildFill="True">
-                                    <Button DockPanel.Dock="Right"
-                                            Content="Sign in again"
-                                            Padding="12,5"
-                                            Margin="16,0,0,0"
-                                            VerticalAlignment="Center"
-                                            Click="BtnReAuth_Click"/>
-                                    <StackPanel>
-                                        <TextBlock Text="Account and device pairing" Style="{StaticResource RowTitle}"/>
-                                        <TextBlock Text="Use this to renew authentication or pair another compatible system. Sign-in browser data is temporary and removed when the dialog closes."
-                                                   Style="{StaticResource CaptionText}" Margin="0,4,0,0"/>
-                                    </StackPanel>
-                                </DockPanel>
-                            </Border>
+                            <controls:SettingRow Glyph="&#xE77B;"
+                                                 Header="Sign-in and pairing"
+                                                 Description="Sign in again to renew access or to pair another soundbar. The sign-in page's browser data is deleted afterwards.">
+                                <Button Content="Sign in again" Padding="12,5" Click="BtnReAuth_Click"/>
+                            </controls:SettingRow>
                         </StackPanel>
-                    </ScrollViewer>
+                    </HeaderedContentControl>
                 </TabItem>
 
-                <TabItem AutomationProperties.Name="Diagnostics">
-                    <TabItem.Header>
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="&#xE9D9;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16"
-                                       Width="28" VerticalAlignment="Center"/>
-                            <TextBlock Text="Diagnostics" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </TabItem.Header>
-                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                        <StackPanel Margin="28,22,28,28" MaxWidth="620" HorizontalAlignment="Left">
-                            <TextBlock Text="Diagnostics" Style="{StaticResource PageTitle}"/>
-                            <TextBlock Text="Choose how much diagnostic detail to keep and find support information."
-                                       Style="{StaticResource CaptionText}" Margin="0,4,0,22"/>
-
+                <TabItem Header="Diagnostics" Tag="&#xE9D9;">
+                    <HeaderedContentControl Header="Diagnostics" Style="{StaticResource SettingsPage}">
+                        <StackPanel>
                             <TextBlock Text="Logging" Style="{StaticResource SectionHeading}"/>
-                            <Border Style="{StaticResource SettingsCard}" Margin="0,0,0,20">
-                                <StackPanel>
-                                    <DockPanel Margin="0,0,0,14">
-                                        <ComboBox x:Name="CboLogLevel" DockPanel.Dock="Right"
-                                                  Width="132" Height="32" Margin="16,0,0,0"
-                                                  AutomationProperties.Name="Logging level">
-                                            <ComboBoxItem Content="Critical" Tag="Critical" ToolTip="Only errors and crashes"/>
-                                            <ComboBoxItem Content="Info" Tag="Info" ToolTip="Connection milestones and errors"/>
-                                            <ComboBoxItem Content="Verbose" Tag="Verbose" ToolTip="Full diagnostic details"/>
-                                        </ComboBox>
-                                        <StackPanel>
-                                            <TextBlock Text="Logging level" Style="{StaticResource RowTitle}"/>
-                                            <TextBlock Text="Critical keeps routine background logging minimal."
-                                                       Style="{StaticResource CaptionText}" Margin="0,4,0,0"/>
-                                        </StackPanel>
-                                    </DockPanel>
-
-                                    <Separator Margin="0,0,0,14"/>
-
-                                    <DockPanel LastChildFill="True">
-                                        <Button DockPanel.Dock="Right"
-                                                Content="Open logs"
-                                                Padding="12,5"
-                                                Margin="16,0,0,0"
-                                                VerticalAlignment="Center"
-                                                Click="BtnOpenLogFolder_Click"/>
-                                        <StackPanel>
-                                            <TextBlock Text="Today’s log file" Style="{StaticResource RowTitle}"/>
-                                            <TextBlock x:Name="TxtLogPath"
-                                                       Style="{StaticResource CaptionText}"
-                                                       FontFamily="Cascadia Mono, Consolas"
-                                                       FontSize="10.5"
-                                                       TextTrimming="CharacterEllipsis"
-                                                       ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
-                                                       Margin="0,4,0,0"/>
-                                            <TextBlock Text="A new dated file is created each day; files older than 14 days are removed."
-                                                       Style="{StaticResource CaptionText}" Margin="0,4,0,0"/>
-                                        </StackPanel>
-                                    </DockPanel>
-                                </StackPanel>
-                            </Border>
+                            <controls:SettingRow Glyph="&#xE9D9;"
+                                                 Header="Detail"
+                                                 Description="More detail helps to find a problem. Critical is enough otherwise.">
+                                <ComboBox x:Name="CboLogLevel" Width="132" AutomationProperties.Name="Logging detail">
+                                    <ComboBoxItem Content="Critical" Tag="Critical" ToolTip="Only errors and crashes"/>
+                                    <ComboBoxItem Content="Info" Tag="Info" ToolTip="Connection milestones and errors"/>
+                                    <ComboBoxItem Content="Verbose" Tag="Verbose" ToolTip="Full diagnostic details"/>
+                                </ComboBox>
+                            </controls:SettingRow>
+                            <controls:SettingRow x:Name="RowLogFiles"
+                                                 Glyph="&#xE8B7;"
+                                                 Header="Log files"
+                                                 Description="One for each day, kept for 14 days.">
+                                <Button Content="Open folder" Padding="12,5" Click="BtnOpenLogFolder_Click"/>
+                            </controls:SettingRow>
 
                             <TextBlock Text="About" Style="{StaticResource SectionHeading}"/>
-                            <Border Style="{StaticResource SettingsCard}">
-                                <DockPanel LastChildFill="True">
-                                    <Button DockPanel.Dock="Right"
-                                            Content="GitHub releases"
-                                            Padding="12,5"
-                                            Margin="16,0,0,0"
-                                            VerticalAlignment="Center"
-                                            Click="BtnCheckUpdates_Click"/>
-                                    <StackPanel>
-                                        <TextBlock Text="BRAVIA Theatre PC" Style="{StaticResource RowTitle}"/>
-                                        <TextBlock Text="Release notes, downloads, source code, and issue reporting."
-                                                   Style="{StaticResource CaptionText}" Margin="0,4,0,0"/>
-                                    </StackPanel>
-                                </DockPanel>
-                            </Border>
+                            <controls:SettingRow x:Name="RowAbout"
+                                                 Glyph="&#xE946;"
+                                                 Header="BRAVIA Theatre PC"
+                                                 Description="Release notes, downloads, source code and issue reports.">
+                                <Button Content="GitHub releases" Padding="12,5" Click="BtnCheckUpdates_Click"/>
+                            </controls:SettingRow>
                         </StackPanel>
-                    </ScrollViewer>
+                    </HeaderedContentControl>
                 </TabItem>
             </TabControl>
 
-            <Border Grid.Row="2"
+            <Border Grid.Row="1"
                     BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
                     BorderThickness="0,1,0,0">
-                <Grid Margin="24,0">
+                <Grid Margin="20,0,28,0">
                     <TextBlock Text="Changes take effect when you save."
                                Style="{StaticResource CaptionText}"
                                VerticalAlignment="Center"/>
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                         <Button Content="Cancel"
                                 IsCancel="True"
-                                MinWidth="88"
-                                Height="34"
+                                MinWidth="96"
+                                Height="32"
                                 Margin="0,0,8,0"
                                 Click="BtnCancel_Click"/>
                         <Button Content="Save"
                                 IsDefault="True"
-                                MinWidth="88"
-                                Height="34"
+                                MinWidth="96"
+                                Height="32"
                                 Style="{StaticResource AccentButton}"
                                 Click="BtnSave_Click"/>
                     </StackPanel>

@@ -23,6 +23,10 @@ public sealed record SonyDeviceInfo(
     string DeviceId, string DisplayName, string DeviceType,
     string? DeviceUniqueId = null, string? ModelName = null)
 {
+    /// <summary>False when the name shown is just the model.</summary>
+    public bool HasOwnName =>
+        !string.IsNullOrWhiteSpace(ModelName) && !string.Equals(DisplayName, ModelName, StringComparison.OrdinalIgnoreCase);
+
     public override string ToString() => nameof(SonyDeviceInfo);
 }
 

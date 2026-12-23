@@ -13,7 +13,11 @@ namespace BraviaTheatre.UI.Views;
 
 public partial class TrayMenuWindow : Window
 {
+    private const string MuteGlyph = "\uE74F";
+    private const string UnmuteGlyph = "\uE995";
 
+    private readonly Action _toggleMute;
+    private readonly Action _togglePower;
     private readonly Action _openControls;
     private readonly Action _openSettings;
     private readonly Action _openAccount;
@@ -22,12 +26,16 @@ public partial class TrayMenuWindow : Window
     private bool _allowClose;
 
     public TrayMenuWindow(
+        Action toggleMute,
+        Action togglePower,
         Action openControls,
         Action openSettings,
         Action openAccount,
         Action exit)
     {
         InitializeComponent();
+        _toggleMute = toggleMute;
+        _togglePower = togglePower;
         _openControls = openControls;
         _openSettings = openSettings;
         _openAccount = openAccount;
@@ -39,12 +47,25 @@ public partial class TrayMenuWindow : Window
 
     public event EventHandler? Dismissed;
 
-    public void UpdateState(SoundbarState state) =>
-        TxtStatus.Text = SoundbarUiPresentationFactory.Create(state).TrayMenuHeader;
+    public void UpdateState(SoundbarState state)
+    {
+        var presentation = SoundbarUiPresentationFactory.Create(state);
+        TxtDeviceName.Text = presentation.DeviceName;
+        TxtStatus.Text = presentation.TrayMenuHeader;
+
+        // Only what works right now: a menu is read top to bottom, and rows that do nothing get in the way.
+        SoundbarRows.Visibility = VisibleIf(state.Connected);
+        BtnMute.Visibility = VisibleIf(presentation.ControlsEnabled);
+        BtnMute.Content = state.Mute ? "Unmute" : "Mute";
+        BtnMute.Tag = state.Mute ? UnmuteGlyph : MuteGlyph;
+        BtnPower.Content = state.Power ? "Turn off" : "Turn on";
+    }
 
     internal void ShowMenu(PixelRect? requestedAnchor)
     {
         _isDismissing = false;
+        // The row chosen last time must not keep the focus, and its ring, into this opening.
+        FocusManager.SetFocusedElement(this, null);
         Show();
         UpdateLayout();
 
@@ -123,10 +144,26 @@ public partial class TrayMenuWindow : Window
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if (e.Key != Key.Escape) return;
-        e.Handled = true;
-        Dismiss();
+        if (e.Handled) return;
+
+        if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            Dismiss();
+        }
+        else if (e.Key is Key.Down or Key.Up && Keyboard.FocusedElement == this)
+        {
+            // The menu opens with no row selected; the arrows then start at either end, as in any menu.
+            e.Handled = true;
+            Rows.MoveFocus(new TraversalRequest(e.Key == Key.Down
+                ? FocusNavigationDirection.First
+                : FocusNavigationDirection.Last));
+        }
     }
+
+    private void Mute_Click(object sender, RoutedEventArgs e) => RunAfterDismiss(_toggleMute);
+
+    private void Power_Click(object sender, RoutedEventArgs e) => RunAfterDismiss(_togglePower);
 
     private void OpenControls_Click(object sender, RoutedEventArgs e) => RunAfterDismiss(_openControls);
 
@@ -142,6 +179,8 @@ public partial class TrayMenuWindow : Window
         if (!Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished)
             Dispatcher.BeginInvoke(action, DispatcherPriority.Background);
     }
+
+    private static Visibility VisibleIf(bool condition) => condition ? Visibility.Visible : Visibility.Collapsed;
 
     private static PixelRect GetCursorAnchor() =>
         GetCursorPos(out var cursor)
