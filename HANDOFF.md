@@ -14,7 +14,7 @@ Last updated: 2026-12-23
 | gRPC connection pool leaked on every reconnect | Fixed in v2.2.8 |
 | Volume slider stops following the soundbar after an interrupted drag | Fixed in v2.2.8 |
 | Soundbar connection drops every hour | Fixed in v2.2.8; verified on the reporter's soundbar (section 3) |
-| Build on the reporter's PC | The working tree described in section 13, framework-dependent, since 2026-12-23 01:30. It still calls itself 2.3.5; the v2.3.5 release asset it replaced is kept as `BraviaTheatrePC.exe.2.3.5.bak` |
+| Build on the reporter's PC | The v2.4.0 framework-dependent release asset (checksum and attestation verified) since 2026-12-23 14:14 (section 13); v2.3.5 is kept as `BraviaTheatrePC.exe.2.3.5.bak` |
 | Framework-dependent download never starts | Fixed in v2.3.2 (section 8) |
 | Soundbar unreachable since 2026-10-14 afternoon | Soundbar-side; reachable again by 2026-10-25, cause unknown (section 9) |
 | Daily credential renewal on the open connection (P1-5) | Verified on the device: every renewal in the logs since 2026-10-27 completed in place (section 7) |
@@ -29,11 +29,12 @@ Last updated: 2026-12-23
 | v2.3.2 release | Published 2026-10-14 16:46 (13:46 UTC) with all five assets; both executables passed the release run's startup check; CI on `main` green |
 | v2.3.4 release | Published 2026-11-06 02:26 (2026-11-05 23:26 UTC) with all five assets on the run's second attempt; both executables passed the startup check; CI on `main` green (section 11) |
 | v2.3.5 release | Published 2026-11-17 05:05 UTC with all five assets: the second audit's fixes, squashed onto `main` as `67b4e01`, version bump `bf6439d`. CI on `main` green (573 of 573 tests, 0 warnings); the Release run's new guard passed ("Releasing 2.3.5 from main"), tests passed, both executables passed the startup check. Installed on the reporter's PC 2026-11-17 08:13 (section 12) |
+| v2.4.0 release | Published 2026-12-23 11:13 UTC with all five assets: the redesign and third audit (`3ed71d2`), the dependency updates of 2026-12-12, version bump `87544f2`. CI on `main` was green before the tag was pushed (681 of 681 tests, 0 warnings, NuGet audit, secret scan, both executables start); the Release run passed its guard, the tests and the startup check. The notes from the tag were added to the release page above the generated list. Installed on the reporter's PC the same day (section 13) |
 | Second full audit (source, release pipeline, repository) | Done 2026-11-14 on v2.3.4 by reading (section 12) |
 | Fixes for the second audit's findings | Squash-merged into `main` from branch `claude/gifted-hopper-4e650w` on 2026-11-17, released as v2.3.5; everything except P4-10, and two settings for the owner. CI run 71 on the final tree green: 573 of 573 tests on Windows (section 12, "Fixes") |
-| Self-contained download bundles .NET runtime 10.0.10 (P4-7) | Fixed in v2.3.5: SDK 10.0.404, runtime 10.0.15 |
-| Build dependencies (2026-12-12) | Merged #25 and #28. Kept .NET 10 in place of #27. The SDK pin is now 10.0.405 and Dependabot skips major SDK upgrades. The project still targets .NET 10. These changes have not been released. |
-| UI redesign and third audit | On `main` since 2026-12-23, for v2.4.0: 20 findings fixed (soundbar away for 80 to 94 s after a wake, stale volume echoes, tray icon, sliders, Settings, sign-in progress, contrast themes), new flyout, tray menu, Settings and on-screen display. 681 tests pass and both publishes build (section 13) |
+| Self-contained download bundles .NET runtime 10.0.10 (P4-7) | Fixed in v2.3.5: SDK 10.0.404, runtime 10.0.15. v2.4.0 is built with SDK 10.0.405, which goes with runtime 10.0.16 |
+| Build dependencies (2026-12-12) | Merged #25 and #28. Kept .NET 10 in place of #27. The SDK pin is now 10.0.405 and Dependabot skips major SDK upgrades. The project still targets .NET 10. Released in v2.4.0. |
+| UI redesign and third audit | Released as v2.4.0 on 2026-12-23: 20 findings fixed (soundbar away for 80 to 94 s after a wake, stale volume echoes, tray icon, sliders, Settings, sign-in progress, contrast themes), new flyout, tray menu, Settings and on-screen display. 681 tests pass and both publishes build (section 13) |
 | `feature/tv-follow` (turn the soundbar on with a Samsung TV) | Not wanted: the owner does not want TV-specific features in this project (2026-11-14). It was merged into the branch without being asked for, then reverted; do not merge it. Closing the branch is left to the owner |
 
 Released as **v2.3.2** on 2026-10-14: the framework-dependent download starts again (it never had
@@ -1060,6 +1061,22 @@ a normal shutdown: it was gone after 43 ms. Prefer this to `Stop-Process` for th
   after 70 openings of the flyout, the tray menu and the on-screen display, and after 62 of
   Settings, as after 6. Settings leaves the most to collect.
 
+### Released as v2.4.0 and installed, 2026-12-23
+
+The work was rebased onto the dependency updates of 2026-12-12 (only this file conflicted), then
+rehearsed in a scratch copy the way `release.yml` does it: restore for `win-x64`, build and 681 tests
+with warnings as errors, both publishes. `main` was pushed first and the tag only after CI had
+passed on it.
+
+`BraviaTheatrePC-FrameworkDependent.exe` from the release (reports `2.4.0+87544f2`), SHA-256
+`D89AB870351D4F20F83A16932F59119ABD7077E046CD1FB09EB682843E607F37`, matches the published `.sha256`;
+`gh attestation verify` names `release.yml` at `refs/tags/v2.4.0`. It replaced the build of 01:30 at
+14:14, with the same procedure: the running copy exited 37 ms after `WM_QUERYENDSESSION`. That build
+is not kept, because the release is the same code apart from the idle wording and the packages; the
+rollback is `BraviaTheatrePC.exe.2.3.5.bak`. Checked: connected on port 55051 1.0 s after the start,
+46 MB private bytes, nothing logged, no crash reported, the Run entry still points at it. Opened once
+on the real screen the same way as at 01:30: acrylic, live state, and "Idle" with nothing playing.
+
 ### Dead ends
 
 - Fading the acrylic itself (layered-window alpha) was not tried: the experiment waited for a
@@ -1075,5 +1092,6 @@ a normal shutdown: it was gone after 43 ms. Prefer this to `Stop-Process` for th
   a shortcut, the format announcement, and signing in on Sony's page.
 - The screenshots in the README show the design of August. They are captures of the owner's desktop,
   so retaking them is left to the owner.
-- Next step, when the owner agrees: commit to `main` and release. It adds features, so v2.4.0. Then
-  replace the installed working-tree build with the release asset, as after earlier releases.
+- The reporter's PC has Desktop Runtime 10.0.15, and the framework-dependent build uses the installed
+  one. 10.0.16 came out on 2026-12-08 and lists 23 CVEs. Updating it is an install, so it needs the
+  owner's go-ahead: `winget upgrade Microsoft.DotNet.DesktopRuntime.10`, then restart the app.
